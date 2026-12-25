@@ -1,0 +1,4 @@
+config/config.php
+vendor/
+.phpunit.result.cache
+.phpunit/cache/
