@@ -1,0 +1,496 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Fedijet\Api;
+
+use Fedijet\Container;
+use Fedijet\Ctx;
+use Fedijet\Http\Request;
+use Fedijet\Http\Response;
+use Fedijet\Http\Router;
+
+/**
+ * Mastodon-compatible REST API (v1) – phase 1, local only.
+ */
+final class V1
+{
+    public static function routes(Router $r, Container $c): void
+    {
+        // Unauthenticated
+        $r->get('/api/v1/instance', fn (Ctx $x, Request $q): Response => self::instance($x), auth: false);
+        $r->get('/api/v1/instance/peers', fn (): Response => Response::json([]));
+        $r->get('/api/v1/custom_emojis', fn (): Response => Response::json([]));
+        $r->get('/api/v1/filters', fn (Ctx $x): Response => Response::json([]), auth: false);
+        $r->post('/api/v1/apps', fn (Ctx $x, Request $q): Response => self::registerApp($c, $q), auth: false);
+        $r->post('/oauth/token', fn (Ctx $x, Request $q): Response => self::oauthToken($x, $q), auth: false);
+        $r->post('/oauth/revoke', fn (Ctx $x, Request $q): Response => self::oauthRevoke($x, $q), auth: false);
+        $r->get('/media/{id}', fn (Ctx $x, Request $q, array $p): Response => self::mediaBinary($x, $p), auth: false);
+
+        // Accounts
+        $r->get('/api/v1/accounts/verify_credentials', fn (Ctx $x): Response => self::verifyCredentials($x));
+        $r->patch('/api/v1/accounts/update_credentials', fn (Ctx $x, Request $q): Response => self::updateCredentials($x, $q));
+        $r->get('/api/v1/accounts/relationships', fn (Ctx $x, Request $q): Response => self::relationships($x, $q));
+        $r->get('/api/v1/accounts/{id}', fn (Ctx $x, Request $q, array $p): Response => self::getAccount($x, (int) $p['id']));
+        $r->get('/api/v1/accounts/{id}/statuses', fn (Ctx $x, Request $q, array $p): Response => self::accountStatuses($x, $q, (int) $p['id']));
+        $r->get('/api/v1/accounts/{id}/followers', fn (Ctx $x, Request $q, array $p): Response => self::accountList($x, 'followers', (int) $p['id']));
+        $r->get('/api/v1/accounts/{id}/following', fn (Ctx $x, Request $q, array $p): Response => self::accountList($x, 'following', (int) $p['id']));
+        $r->post('/api/v1/accounts/{id}/follow', fn (Ctx $x, Request $q, array $p): Response => self::follow($x, (int) $p['id']));
+        $r->post('/api/v1/accounts/{id}/unfollow', fn (Ctx $x, Request $q, array $p): Response => self::follow($x, (int) $p['id'], follow: false));
+
+        // Statuses
+        $r->post('/api/v1/statuses', fn (Ctx $x, Request $q): Response => self::postStatus($x, $q));
+        $r->get('/api/v1/statuses/{id}', fn (Ctx $x, Request $q, array $p): Response => self::getStatus($x, (int) $p['id']));
+        $r->delete('/api/v1/statuses/{id}', fn (Ctx $x, Request $q, array $p): Response => self::deleteStatus($x, (int) $p['id']));
+        $r->get('/api/v1/statuses/{id}/context', fn (Ctx $x, Request $q, array $p): Response => self::statusContext($x, (int) $p['id']));
+        $r->post('/api/v1/statuses/{id}/favourite', fn (Ctx $x, Request $q, array $p): Response => self::favourite($x, (int) $p['id']));
+        $r->post('/api/v1/statuses/{id}/unfavourite', fn (Ctx $x, Request $q, array $p): Response => self::favourite($x, (int) $p['id'], favourite: false));
+        $r->post('/api/v1/statuses/{id}/reblog', fn (Ctx $x, Request $q, array $p): Response => self::reblog($x, (int) $p['id']));
+        $r->post('/api/v1/statuses/{id}/unreblog', fn (Ctx $x, Request $q, array $p): Response => self::reblog($x, (int) $p['id'], reblog: false));
+        $r->get('/api/v1/favourites', fn (Ctx $x, Request $q): Response => self::favourites($x, $q));
+
+        // Timelines
+        $r->get('/api/v1/timelines/home', fn (Ctx $x, Request $q): Response => self::timelineHome($x, $q));
+        $r->get('/api/v1/timelines/public', fn (Ctx $x, Request $q): Response => self::timelinePublic($x, $q));
+
+        // Media
+        $r->post('/api/v1/media', fn (Ctx $x, Request $q): Response => self::mediaUpload($x, $q));
+        $r->get('/api/v1/media/{id}', fn (Ctx $x, Request $q, array $p): Response => self::mediaGet($x, (int) $p['id']));
+        $r->patch('/api/v1/media/{id}', fn (Ctx $x, Request $q, array $p): Response => self::mediaUpdate($x, $q, (int) $p['id']));
+        $r->put('/api/v1/media/{id}', fn (Ctx $x, Request $q, array $p): Response => self::mediaUpdate($x, $q, (int) $p['id']));
+
+        // Preferences (Fedilab reads these)
+        $r->get('/api/v1/preferences', fn (Ctx $x): Response => self::preferences());
+    }
+
+    private static function instance(Ctx $x): Response
+    {
+        $d = $x->domain;
+        $s = $x->c->domains();
+
+        return Response::json([
+            'uri' => $d['host'],
+            'domain' => $d['host'],
+            'title' => $s->settingOrDefault($d['id'], 'site.title', 'Fedijet'),
+            'short_description' => $s->settingOrDefault($d['id'], 'site.short_description', 'A Fedijet server.'),
+            'description' => $s->settingOrDefault($d['id'], 'site.description', 'A Fedijet server.'),
+            'version' => '4.2.0 (compatible; Fedijet 0.1)',
+            'source_url' => 'https://github.com/aikencz/fedijet',
+            'email' => $s->settingOrDefault($d['id'], 'site.contact_email', ''),
+            'urls' => [],
+            'usage' => ['users' => ['active_month' => count($x->c->users()->all($d['id']))]],
+            'stats' => [
+                'user_count' => count($x->c->users()->all($d['id'])),
+                'status_count' => count($x->c->statuses()->publicTimeline($d['id'], true, null, 200)),
+                'domain_count' => count($s->all()),
+            ],
+            'languages' => ['en'],
+            'registrations' => ['enabled' => false, 'approval_required' => false],
+            'configuration' => [
+                'statuses' => ['max_characters' => 5000, 'max_media_attachments' => 4],
+                'media_attachments' => ['supported_mime_types' => ['image/jpeg', 'image/png', 'image/gif', 'image/webp', 'video/mp4', 'audio/mpeg'], 'image_size_limit' => 16777216],
+            ],
+            'contact' => ['email' => '', 'account' => null],
+            'rules' => [],
+        ]);
+    }
+
+    private static function registerApp(Container $c, Request $q): Response
+    {
+        $name = trim($q->str('client_name'));
+        if ($name === '') {
+            throw new ApiError(422, 'client_name is required.');
+        }
+        $c->db()->execute(
+            'INSERT INTO oauth_apps (client_name, redirect_uri, website, scopes) VALUES (:n, :r, :w, :s)',
+            [
+                'n' => mb_substr($name, 0, 200),
+                'r' => $q->str('redirect_uris'),
+                'w' => $q->str('website') ?: null,
+                's' => $q->str('scopes') ?: 'read write follow',
+            ]
+        );
+        $id = $c->db()->lastInsertId('oauth_apps_id_seq');
+
+        return Response::json([
+            'id' => (string) $id,
+            'name' => $name,
+            'website' => $q->str('website') ?: null,
+            'redirect_uri' => $q->str('redirect_uris'),
+            'client_id' => (string) $id,
+            'client_secret' => 'fedijet-no-client-secret',
+            'vapid_key' => '',
+        ]);
+    }
+
+    private static function oauthToken(Ctx $x, Request $q): Response
+    {
+        $grant = $q->str('grant_type');
+        if ($grant !== 'password' && $grant !== 'client_credentials') {
+            throw new ApiError(400, 'unsupported_grant_type');
+        }
+        if ($grant === 'client_credentials') {
+            $token = $x->c->tokenService()->issue(0, null);
+
+            return Response::json(['access_token' => $token, 'token_type' => 'Bearer', 'scope' => 'read', 'created_at' => time()]);
+        }
+
+        $username = trim($q->str('username'));
+        $password = $q->str('password');
+        // Clients may pass "user@domain" to pick a domain explicitly.
+        $host = $x->domain['host'];
+        if (str_contains($username, '@')) {
+            [$username, $host] = array_pad(explode('@', $username, 2), 2, '');
+            $domain = $x->c->domains()->findByHost(strtolower($host));
+            if ($domain === null) {
+                throw new ApiError(400, 'invalid_grant: unknown domain');
+            }
+            $host = $domain['host'];
+        }
+        $domain = $x->c->domains()->findByHost($host) ?? throw new ApiError(400, 'invalid_grant');
+        $user = $x->c->users()->authenticate($domain['id'], $username, $password);
+        if ($user === null) {
+            throw new ApiError(400, 'invalid_grant: wrong username or password');
+        }
+
+        $appId = null;
+        $clientId = $q->str('client_id');
+        if ($clientId !== '') {
+            $row = $x->c->db()->queryOne('SELECT id FROM oauth_apps WHERE id = :i', ['i' => (int) $clientId]);
+            $appId = $row === null ? null : (int) $row['id'];
+        }
+        $scopes = $q->str('scopes') ?: 'read write follow';
+        $token = $x->c->tokenService()->issue($user['id'], $appId, $scopes);
+
+        return Response::json([
+            'access_token' => $token,
+            'token_type' => 'Bearer',
+            'scope' => $scopes,
+            'created_at' => time(),
+        ]);
+    }
+
+    private static function oauthRevoke(Ctx $x, Request $q): Response
+    {
+        $token = $q->str('token');
+        if ($token !== '') {
+            $x->c->tokenService()->revokeByHash($token);
+        }
+
+        // OAuth revocation always answers 200 per RFC 7009.
+        return Response::json([], 200);
+    }
+
+    private static function verifyCredentials(Ctx $x): Response
+    {
+        $user = $x->requireUser();
+        $account = $x->c->accounts()->findByUserId($user['id']) ?? throw new ApiError(404, 'Record not found.');
+
+        return Response::json($x->c->serializers()->credentialAccount($user, $account, (int) $account['id']));
+    }
+
+    private static function updateCredentials(Ctx $x, Request $q): Response
+    {
+        $accountId = $x->requireAccountId();
+        $x->c->accounts()->update(
+            $accountId,
+            $q->str('display_name') !== '' ? $q->str('display_name') : (string) ($x->account['display_name'] ?? ''),
+            $q->str('note') !== '' ? $q->str('note') : (string) ($x->account['note'] ?? ''),
+            filter_var($q->str('locked', ''), FILTER_VALIDATE_BOOL) ?: false,
+            filter_var($q->str('bot', ''), FILTER_VALIDATE_BOOL) ?: false,
+        );
+        $user = $x->requireUser();
+        $account = $x->c->accounts()->find($accountId);
+
+        return Response::json($x->c->serializers()->credentialAccount($user, $account, $accountId));
+    }
+
+    private static function relationships(Ctx $x, Request $q): Response
+    {
+        $accountId = $x->requireAccountId();
+        $ids = $q->query['id'] ?? [];
+        if (!is_array($ids)) {
+            $ids = [$ids];
+        }
+        $out = [];
+        foreach ($ids as $id) {
+            $target = $x->c->accounts()->find((int) $id);
+            if ($target !== null) {
+                $out[] = $x->c->serializers()->relationship($accountId, $target);
+            }
+        }
+
+        return Response::json($out);
+    }
+
+    private static function getAccount(Ctx $x, int $id): Response
+    {
+        $accountId = $x->requireAccountId();
+        $account = $x->c->accounts()->find($id) ?? throw new ApiError(404, 'Record not found.');
+
+        return Response::json($x->c->serializers()->account($account, $accountId, $x->domain['host']));
+    }
+
+    private static function accountStatuses(Ctx $x, Request $q, int $id): Response
+    {
+        $accountId = $x->requireAccountId();
+        $target = $x->c->accounts()->find($id) ?? throw new ApiError(404, 'Record not found.');
+        $limit = (int) $q->str('limit', '20');
+        $maxId = $q->str('max_id') ?: null;
+        $excludeReplies = $q->str('exclude_replies') === 'true';
+        $rows = $x->c->statuses()->byAccount($id, $maxId, $limit);
+        if ($excludeReplies) {
+            $rows = array_values(array_filter($rows, static fn (array $r): bool => $r['in_reply_to_id'] === null));
+        }
+        $out = array_map(fn (array $r): array => $x->c->serializers()->status($r, $accountId), $rows);
+
+        return Response::json($out);
+    }
+
+    private static function accountList(Ctx $x, string $kind, int $id): Response
+    {
+        $accountId = $x->requireAccountId();
+        $rows = $kind === 'followers' ? $x->c->accounts()->followersOf($id) : $x->c->accounts()->followingOf($id);
+        $out = array_map(fn (array $r): array => $x->c->serializers()->account($r, $accountId, $x->domain['host']), $rows);
+
+        return Response::json($out);
+    }
+
+    private static function follow(Ctx $x, int $id, bool $follow = true): Response
+    {
+        $accountId = $x->requireAccountId();
+        $target = $x->c->accounts()->find($id) ?? throw new ApiError(404, 'Record not found.');
+        if ((int) $target['id'] === $accountId) {
+            throw new ApiError(422, 'You cannot follow yourself.');
+        }
+        $follow
+            ? $x->c->accounts()->follow($accountId, (int) $target['id'])
+            : $x->c->accounts()->unfollow($accountId, (int) $target['id']);
+
+        return Response::json($x->c->serializers()->relationship($accountId, $target));
+    }
+
+    private static function postStatus(Ctx $x, Request $q): Response
+    {
+        $user = $x->requireUser();
+        $accountId = $x->requireAccountId();
+        $content = trim($q->str('status'));
+        $mediaIds = $q->input('media_ids');
+        $mediaIds = is_array($mediaIds) ? $mediaIds : ($mediaIds !== null ? [$mediaIds] : []);
+        if ($content === '' && $mediaIds === []) {
+            throw new ApiError(422, 'Cannot post an empty status.');
+        }
+        $visibility = $q->str('visibility', 'public');
+        if (!in_array($visibility, ['public', 'unlisted', 'private', 'direct'], true)) {
+            throw new ApiError(422, 'Invalid visibility.');
+        }
+        $inReplyTo = null;
+        $replyToId = $q->str('in_reply_to_id');
+        if ($replyToId !== '') {
+            $parent = $x->c->statuses()->find((int) $replyToId) ?? throw new ApiError(404, 'Record not found.');
+            $inReplyTo = (int) $parent['id'];
+        }
+        $statusId = $x->c->statuses()->create(
+            (int) $x->account['domain_id'],
+            $accountId,
+            $content,
+            $visibility,
+            $inReplyTo,
+            $q->str('language') ?: null,
+            $q->str('spoiler_text'),
+            filter_var($q->str('sensitive', ''), FILTER_VALIDATE_BOOL) ?: false,
+        );
+        foreach ($mediaIds as $mid) {
+            $x->c->media()->attach((int) $mid, $accountId, $statusId);
+        }
+        $row = $x->c->statuses()->find($statusId) ?? throw new ApiError(500, 'Could not create status.');
+
+        return Response::json($x->c->serializers()->status($row, $accountId));
+    }
+
+    private static function getStatus(Ctx $x, int $id): Response
+    {
+        $accountId = $x->requireAccountId();
+        $row = $x->c->statuses()->find($id) ?? throw new ApiError(404, 'Record not found.');
+        if (in_array($row['visibility'], ['private', 'direct'], true)
+            && (int) $row['account_id'] !== $accountId
+            && !$x->c->accounts()->follows($accountId, (int) $row['account_id'])) {
+            throw new ApiError(404, 'Record not found.');
+        }
+
+        return Response::json($x->c->serializers()->status($row, $accountId));
+    }
+
+    private static function deleteStatus(Ctx $x, int $id): Response
+    {
+        $accountId = $x->requireAccountId();
+        $row = $x->c->statuses()->find($id) ?? throw new ApiError(404, 'Record not found.');
+        if ((int) $row['account_id'] !== $accountId) {
+            throw new ApiError(403, 'You can only delete your own statuses.');
+        }
+        $x->c->statuses()->softDelete($id);
+
+        return Response::json(['text' => 'Status deleted.']);
+    }
+
+    private static function statusContext(Ctx $x, int $id): Response
+    {
+        $accountId = $x->requireAccountId();
+        $x->c->statuses()->find($id) ?? throw new ApiError(404, 'Record not found.');
+        [$ancestors, $descendants] = $x->c->statuses()->context($id);
+
+        return Response::json([
+            'ancestors' => array_map(fn (array $r): array => $x->c->serializers()->status($r, $accountId), $ancestors),
+            'descendants' => array_map(fn (array $r): array => $x->c->serializers()->status($r, $accountId), $descendants),
+        ]);
+    }
+
+    private static function favourite(Ctx $x, int $id, bool $favourite = true): Response
+    {
+        $accountId = $x->requireAccountId();
+        $row = $x->c->statuses()->find($id) ?? throw new ApiError(404, 'Record not found.');
+        $favourite
+            ? $x->c->statuses()->favourite($accountId, $id)
+            : $x->c->statuses()->unfavourite($accountId, $id);
+
+        return Response::json($x->c->serializers()->status($row, $accountId));
+    }
+
+    private static function reblog(Ctx $x, int $id, bool $reblog = true): Response
+    {
+        $accountId = $x->requireAccountId();
+        $row = $x->c->statuses()->find($id) ?? throw new ApiError(404, 'Record not found.');
+        if ($reblog) {
+            $existing = $x->c->db()->queryOne(
+                'SELECT id FROM statuses WHERE account_id = :a AND reblog_of_id = :r AND deleted_at IS NULL',
+                ['a' => $accountId, 'r' => $id]
+            );
+            if ($existing === null) {
+                $x->c->statuses()->create(
+                    (int) $x->account['domain_id'],
+                    $accountId,
+                    '',
+                    $row['visibility'] === 'public' ? 'public' : 'unlisted',
+                    null,
+                    null,
+                    reblogOf: $id,
+                );
+            }
+        } else {
+            $x->c->db()->execute(
+                'UPDATE statuses SET deleted_at = now() WHERE account_id = :a AND reblog_of_id = :r AND deleted_at IS NULL',
+                ['a' => $accountId, 'r' => $id]
+            );
+        }
+
+        return Response::json($x->c->serializers()->status($row, $accountId));
+    }
+
+    private static function favourites(Ctx $x, Request $q): Response
+    {
+        $accountId = $x->requireAccountId();
+        $rows = $x->c->statuses()->favouritesOf($accountId, (int) $q->str('limit', '20'));
+
+        return Response::json(array_map(fn (array $r): array => $x->c->serializers()->status($r, $accountId), $rows));
+    }
+
+    private static function timelineHome(Ctx $x, Request $q): Response
+    {
+        $accountId = $x->requireAccountId();
+        $rows = $x->c->statuses()->homeTimeline(
+            $accountId,
+            $q->str('max_id') ?: null,
+            $q->str('since_id') ?: null,
+            (int) $q->str('limit', '20')
+        );
+
+        return Response::json(array_map(fn (array $r): array => $x->c->serializers()->status($r, $accountId), $rows));
+    }
+
+    private static function timelinePublic(Ctx $x, Request $q): Response
+    {
+        $accountId = $x->requireAccountId();
+        $rows = $x->c->statuses()->publicTimeline(
+            $x->domain['id'],
+            $q->str('local') !== 'false',
+            $q->str('max_id') ?: null,
+            (int) $q->str('limit', '20')
+        );
+
+        return Response::json(array_map(fn (array $r): array => $x->c->serializers()->status($r, $accountId), $rows));
+    }
+
+    private static function mediaUpload(Ctx $x, Request $q): Response
+    {
+        $accountId = $x->requireAccountId();
+        $tmp = $q->files['file'] ?? '';
+        if ($tmp === '' || !is_uploaded_file($tmp)) {
+            throw new ApiError(422, 'file is required.');
+        }
+        $name = $_FILES['file']['name'] ?? 'upload';
+        $mime = mime_content_type($tmp) ?: 'application/octet-stream';
+        $id = $x->c->media()->upload(
+            $x->domain['id'],
+            $accountId,
+            $tmp,
+            is_array($name) ? 'upload' : (string) $name,
+            (string) $mime,
+            $q->str('description') ?: null,
+        );
+        $row = $x->c->media()->find($id) ?? throw new ApiError(500, 'Upload failed.');
+
+        return Response::json($x->c->serializers()->mediaAttachment($row));
+    }
+
+    private static function mediaGet(Ctx $x, int $id): Response
+    {
+        $x->requireAccountId();
+        $row = $x->c->media()->find($id) ?? throw new ApiError(404, 'Record not found.');
+
+        return Response::json($x->c->serializers()->mediaAttachment($row));
+    }
+
+    private static function mediaUpdate(Ctx $x, Request $q, int $id): Response
+    {
+        $accountId = $x->requireAccountId();
+        $row = $x->c->media()->find($id) ?? throw new ApiError(404, 'Record not found.');
+        if ((int) $row['account_id'] !== $accountId) {
+            throw new ApiError(403, 'Not your media.');
+        }
+        if ($q->str('description') !== '') {
+            $x->c->media()->setDescription($id, $accountId, $q->str('description'));
+        }
+        $row = $x->c->media()->find($id) ?? throw new ApiError(404, 'Record not found.');
+
+        return Response::json($x->c->serializers()->mediaAttachment($row));
+    }
+
+    private static function mediaBinary(Ctx $x, array $p): Response
+    {
+        $row = $x->c->media()->find((int) $p['id']) ?? throw new ApiError(404, 'Record not found.');
+        $data = $x->c->media()->data((int) $p['id']);
+        if ($data === null) {
+            throw new ApiError(404, 'Record not found.');
+        }
+
+        return new \Fedijet\Http\Response(200, $data, [
+            'Content-Type' => (string) $row['mime_type'],
+            'Content-Length' => (string) strlen($data),
+            'Cache-Control' => 'public, max-age=86400',
+            'X-Content-Type-Options' => 'nosniff',
+            'Content-Security-Policy' => "default-src 'none'; sandbox",
+        ]);
+    }
+
+    /** @return array<string, mixed> */
+    private static function preferences(): array
+    {
+        return [
+            'posting:default:visibility' => 'public',
+            'posting:default:sensitive' => false,
+            'posting:default:language' => 'en',
+            'reading:expand:media' => 'default',
+            'reading:expand:spoilers' => false,
+        ];
+    }
+}

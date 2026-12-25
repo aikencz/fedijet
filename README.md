@@ -15,8 +15,8 @@ Fedijet is a multi-domain communication server for the fediverse, written in PHP
 
 ## Requirements
 
-- PHP 8.3 or newer with `pdo_pgsql`
-- PostgreSQL 17 or newer
+- PHP 8.3 or newer (tested on 8.4) with extensions `pdo_pgsql`, `mbstring`, `fileinfo`
+- PostgreSQL 17 or newer (tested on 17)
 
 ## Installation
 

@@ -1,0 +1,12 @@
+#!/usr/bin/env php
+<?php
+
+declare(strict_types=1);
+
+require __DIR__ . '/../src/bootstrap.php';
+
+use Fedijet\Config;
+use Fedijet\Console\Console;
+use Fedijet\Container;
+
+exit((new Console(new Container(Config::load(__DIR__ . '/../config/config.php'))))->run($argv));
