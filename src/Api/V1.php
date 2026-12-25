@@ -61,6 +61,31 @@ final class V1
 
         // Preferences (Fedilab reads these)
         $r->get('/api/v1/preferences', fn (Ctx $x): Response => self::preferences());
+
+        // Search (Fedilab uses v2)
+        $r->get('/api/v2/search', fn (Ctx $x, Request $q): Response => self::search($x, $q));
+
+        // Endpoints clients poll but Fedijet does not fill yet (phase 1):
+        // they return empty collections, like Mastodon does when there is no data.
+        $empty = fn (): Response => Response::json([]);
+        $r->get('/api/v1/notifications', $empty);
+        $r->get('/api/v1/conversations', $empty);
+        $r->get('/api/v1/lists', $empty);
+        $r->get('/api/v1/bookmarks', $empty);
+        $r->get('/api/v1/announcements', $empty);
+        $r->get('/api/v1/followed_tags', $empty);
+        $r->get('/api/v1/endorsements', $empty);
+        $r->get('/api/v1/blocks', $empty);
+        $r->get('/api/v1/mutes', $empty);
+        $r->get('/api/v1/domain_blocks', $empty);
+        $r->get('/api/v1/suggestions', $empty);
+        $r->get('/api/v1/trends/tags', $empty);
+        $r->get('/api/v1/trends/statuses', $empty);
+        $r->get('/api/v1/trends/links', $empty);
+        $r->get('/api/v1/instance/activity', $empty);
+        $r->get('/api/v1/instance/rules', $empty);
+        $r->get('/api/v1/markers', fn (Ctx $x): Response => Response::json((object) []));
+        $r->post('/api/v1/markers', fn (Ctx $x): Response => Response::json((object) []));
     }
 
     private static function instance(Ctx $x): Response
@@ -483,6 +508,62 @@ final class V1
     }
 
     /** @return array<string, mixed> */
+    private static function search(Ctx $x, Request $q): Response
+    {
+        $accountId = $x->requireAccountId();
+        $term = trim($q->str('q'));
+        $type = $q->str('type'); // accounts, statuses, hashtags or empty for all
+        $limit = min(max((int) $q->str('limit', '20'), 1), 40);
+
+        $accounts = [];
+        if ($term !== '' && ($type === '' || $type === 'accounts')) {
+            // Allow "user" or "user@domain" queries; default to the active domain.
+            [$name, $termHost] = array_pad(explode('@', $term, 2), 2, null);
+            $params = ['p' => '%' . str_replace(['%', '_'], ['\\%', '\\_'], strtolower($name)) . '%', 'limit' => $limit];
+            if ($termHost !== null && $termHost !== '') {
+                $params['h'] = strtolower($termHost);
+                $cond = 'd.host = :h AND lower(u.username) LIKE :p';
+            } else {
+                $cond = 'lower(u.username) LIKE :p';
+            }
+            $rows = $x->c->db()->query(
+                "SELECT a.*, u.username, d.host AS domain_host
+                 FROM accounts a
+                 JOIN users u ON u.id = a.user_id
+                 JOIN domains d ON d.id = a.domain_id
+                 WHERE u.disabled = false AND {$cond}
+                 ORDER BY u.username
+                 LIMIT :limit",
+                $params
+            );
+            $accounts = array_map(fn (array $r): array => $x->c->serializers()->account($r, $accountId, $x->domain['host']), $rows);
+        }
+
+        $statuses = [];
+        if ($term !== '' && ($type === '' || $type === 'statuses')) {
+            $rows = $x->c->db()->query(
+                "SELECT s.*, u.username, d.host AS domain_host
+                 FROM statuses s
+                 JOIN accounts a ON a.id = s.account_id
+                 JOIN users u ON u.id = a.user_id
+                 JOIN domains d ON d.id = s.domain_id
+                 WHERE s.deleted_at IS NULL AND u.disabled = false
+                   AND s.domain_id = :d AND s.visibility IN ('public', 'unlisted')
+                   AND s.content ILIKE :p
+                 ORDER BY s.id DESC
+                 LIMIT :limit",
+                ['d' => $x->domain['id'], 'p' => '%' . str_replace(['%', '_'], ['\\%', '\\_'], $term) . '%', 'limit' => $limit]
+            );
+            $statuses = array_map(fn (array $r): array => $x->c->serializers()->status($r, $accountId), $rows);
+        }
+
+        return Response::json([
+            'accounts' => $accounts,
+            'statuses' => $statuses,
+            'hashtags' => [],
+        ]);
+    }
+
     private static function preferences(): array
     {
         return [

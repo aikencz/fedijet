@@ -9,6 +9,9 @@ final class Request
     /** @var array<string, string> */
     public readonly array $headers;
 
+    /** @var array<string, string> */
+    public readonly array $query;
+
     /** @param array<string, string> $query @param array<string, mixed> $body @param array<string, string> $headers lowercase keys */
     public function __construct(
         public readonly string $method,
@@ -20,6 +23,7 @@ final class Request
         public readonly array $files,
     ) {
         $this->headers = $headers;
+        $this->query = $query;
     }
 
     /** @return array<string, string> */
