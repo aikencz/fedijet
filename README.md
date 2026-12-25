@@ -37,6 +37,8 @@ All runtime configuration is stored in the `config` table in the database
 ## Web server
 
 Point the document root at `public/`. The `Host` header selects the active domain.
+See [docs/DEPLOY.md](docs/DEPLOY.md) for nginx/Apache configuration and client
+login troubleshooting.
 
 ## CLI administration
 
