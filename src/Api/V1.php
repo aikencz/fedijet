@@ -118,7 +118,7 @@ final class V1
             'usage' => ['users' => ['active_month' => count($x->c->users()->all($d['id']))]],
             'stats' => [
                 'user_count' => count($x->c->users()->all($d['id'])),
-                'status_count' => count($x->c->statuses()->publicTimeline($d['id'], true, null, 200)),
+                'status_count' => count($x->c->statuses()->publicTimeline($d['id'], 'local', null, 200)),
                 'domain_count' => count($s->all()),
             ],
             'languages' => ['en'],
@@ -833,9 +833,17 @@ final class V1
     private static function timelinePublic(Ctx $x, Request $q): Response
     {
         $accountId = $x->requireAccountId();
+        // Mastodon client conventions: ?local=true -> this instance's posts,
+        // ?remote=true -> federated posts, none -> both.
+        $scope = 'mixed';
+        if (filter_var($q->str('local', ''), FILTER_VALIDATE_BOOL)) {
+            $scope = 'local';
+        } elseif (filter_var($q->str('remote', ''), FILTER_VALIDATE_BOOL)) {
+            $scope = 'remote';
+        }
         $rows = $x->c->statuses()->publicTimeline(
             $x->domain['id'],
-            $q->str('local') !== 'false',
+            $scope,
             $q->str('max_id') ?: null,
             (int) $q->str('limit', '20')
         );

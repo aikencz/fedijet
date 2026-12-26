@@ -143,10 +143,21 @@ final class StatusRepo
     }
 
     /** @return array<int, array<string, mixed>> */
-    public function publicTimeline(int $domainId, bool $localOnly = true, ?string $maxId = null, int $limit = 20): array
+    /**
+     * @param 'local'|'remote'|'mixed' $scope local: this domain's posts only,
+     *      remote: posts authored by remote actors, mixed: both
+     */
+    public function publicTimeline(int $domainId, string $scope = 'local', ?string $maxId = null, int $limit = 20): array
     {
-        $params = ['d' => $domainId, 'limit' => min(max($limit, 1), 40)];
-        $domainCond = $localOnly ? 's.domain_id = :d' : 'true';
+        $params = ['limit' => min(max($limit, 1), 40)];
+        $domainCond = match ($scope) {
+            'local' => 's.domain_id = :d',
+            'remote' => 'a.is_remote = true',
+            default => '(s.domain_id = :d OR a.is_remote = true)',
+        };
+        if (str_contains($domainCond, ':d')) {
+            $params['d'] = $domainId;
+        }
         if ($maxId !== null) {
             $params['max'] = (int) $maxId;
             $domainCond .= ' AND s.id < :max';
