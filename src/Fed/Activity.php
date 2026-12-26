@@ -24,14 +24,16 @@ final class Activity
             ? (string) $statusRow['uri']
             : $base . '/users/' . $account['username'] . '/statuses/' . $statusRow['id'];
 
+        [$to, $cc] = self::addressing($c, $statusRow, $actorUri);
+
         return [
             '@context' => 'https://www.w3.org/ns/activitystreams',
             'id' => $statusUri . '/activity',
             'type' => 'Create',
             'actor' => $actorUri,
             'published' => (new \DateTimeImmutable((string) $statusRow['created_at']))->format('Y-m-d\TH:i:s\Z'),
-            'to' => ['https://www.w3.org/ns/activitystreams#Public'],
-            'cc' => [$actorUri . '/followers'],
+            'to' => $to,
+            'cc' => $cc,
             'object' => self::noteObject($c, $statusRow, $statusUri),
         ];
     }
@@ -52,6 +54,8 @@ final class Activity
                     . '/users/' . $pAccount['username'] . '/statuses/' . $parent['id'];
             }
         }
+        $actorUri = self::actorUri($c, $account);
+        [$to, $cc] = self::addressing($c, $statusRow, $actorUri);
         $tags = [];
         foreach ($c->statuses()->mentionsFor((int) $statusRow['id']) as $mention) {
             $mAccount = $c->accounts()->find($mention['account_id']);
@@ -71,11 +75,37 @@ final class Activity
             'published' => (new \DateTimeImmutable((string) $statusRow['created_at']))->format('Y-m-d\TH:i:s\Z'),
             'url' => $statusUri,
             'attributedTo' => self::actorUri($c, $account),
-            'to' => ['https://www.w3.org/ns/activitystreams#Public'],
-            'cc' => [self::actorUri($c, $account) . '/followers'],
+            'to' => $to,
+            'cc' => $cc,
             'sensitive' => (bool) $statusRow['sensitive'],
             'tag' => $tags,
         ];
+    }
+
+    /**
+     * AP addressing per visibility: public -> to Public, unlisted -> cc Public,
+     * private/direct -> to the mentioned actors (Mastodon DM convention).
+     * @return array{0: array<int, string>, 1: array<int, string>}
+     */
+    private static function addressing(Container $c, array $statusRow, string $actorUri): array
+    {
+        $public = 'https://www.w3.org/ns/activitystreams#Public';
+        $followers = $actorUri . '/followers';
+        if (($statusRow['visibility'] ?? 'public') === 'public') {
+            return [[$public], [$followers]];
+        }
+        if (($statusRow['visibility'] ?? '') === 'unlisted') {
+            return [[$followers], [$public]];
+        }
+        $to = [];
+        foreach ($c->statuses()->mentionsFor((int) $statusRow['id']) as $mention) {
+            $mAccount = $c->accounts()->find($mention['account_id']);
+            if ($mAccount !== null && (int) $mAccount['id'] !== (int) $statusRow['account_id']) {
+                $to[] = self::actorUri($c, $mAccount);
+            }
+        }
+
+        return [$to, []];
     }
 
     /** @param array<string, mixed>|null $accountRow */

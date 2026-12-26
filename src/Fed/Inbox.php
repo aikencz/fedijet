@@ -133,6 +133,13 @@ final class Inbox
 
         // Auto-accept: remote follows local.
         $c->accounts()->follow((int) $actorRow['id'], (int) $local['id']);
+        $c->notifications()->create(
+            (int) $local['id'],
+            'follow',
+            (int) $actorRow['id'],
+            null,
+            'follow:' . (int) $actorRow['id']
+        );
         $c->db()->execute(
             'UPDATE follows SET ap_id = :a WHERE account_id = :f AND target_account_id = :t',
             ['a' => (string) ($activity['id'] ?? ''), 'f' => (int) $actorRow['id'], 't' => (int) $local['id']]
@@ -210,8 +217,13 @@ final class Inbox
         }
         $to = $note['to'] ?? [];
         $cc = $note['cc'] ?? [];
-        $recipients = array_merge(is_array($to) ? $to : [$to], is_array($cc) ? $cc : [$cc]);
-        $visibility = in_array('https://www.w3.org/ns/activitystreams#Public', $recipients, true) ? 'public' : 'unlisted';
+        $toRecipients = is_array($to) ? $to : [$to];
+        $ccRecipients = is_array($cc) ? $cc : [$cc];
+        $public = 'https://www.w3.org/ns/activitystreams#Public';
+        // Mastodon: to=Public is public, cc=Public is unlisted, neither is a DM.
+        $visibility = in_array($public, $toRecipients, true)
+            ? 'public'
+            : (in_array($public, $ccRecipients, true) ? 'unlisted' : 'direct');
 
         \Fedijet\Log\Log::info('inbox: ingesting federated status', [
             'uri' => $uri,
@@ -246,6 +258,13 @@ final class Inbox
                     $c->db()->execute(
                         'INSERT INTO mentions (status_id, account_id) VALUES (:s, :a) ON CONFLICT DO NOTHING',
                         ['s' => $statusId, 'a' => (int) $mentioned['id']]
+                    );
+                    $c->notifications()->create(
+                        (int) $mentioned['id'],
+                        'mention',
+                        (int) $actorRow['id'],
+                        $statusId,
+                        'mention:' . $statusId . ':' . (int) $actorRow['id']
                     );
                 }
             }
@@ -289,6 +308,18 @@ final class Inbox
         $undo
             ? $c->statuses()->unfavourite((int) $actorRow['id'], (int) $status['id'])
             : $c->statuses()->favourite((int) $actorRow['id'], (int) $status['id']);
+        if (!$undo) {
+            $owner = $c->accounts()->find((int) $status['account_id']);
+            if ($owner !== null && !(bool) $owner['is_remote'] && (int) $owner['id'] !== (int) $actorRow['id']) {
+                $c->notifications()->create(
+                    (int) $owner['id'],
+                    'favourite',
+                    (int) $actorRow['id'],
+                    (int) $status['id'],
+                    'favourite:' . (int) $status['id'] . ':' . (int) $actorRow['id']
+                );
+            }
+        }
 
         return 202;
     }
@@ -320,6 +351,16 @@ final class Inbox
                 reblogOf: (int) $status['id'],
             );
             $c->db()->execute('UPDATE statuses SET uri = :u WHERE id = :i', ['u' => $apId, 'i' => $wrapperId]);
+            $owner = $c->accounts()->find((int) $status['account_id']);
+            if ($owner !== null && !(bool) $owner['is_remote'] && (int) $owner['id'] !== (int) $actorRow['id']) {
+                $c->notifications()->create(
+                    (int) $owner['id'],
+                    'reblog',
+                    (int) $actorRow['id'],
+                    (int) $status['id'],
+                    'reblog:' . (int) $status['id'] . ':' . (int) $actorRow['id']
+                );
+            }
         }
 
         return 202;

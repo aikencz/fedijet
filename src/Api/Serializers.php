@@ -79,6 +79,24 @@ final class Serializers
         ];
     }
 
+    /** @param array<string, mixed> $notificationRow @param array<string, mixed>|null $statusRow */
+    public function notification(array $notificationRow, int $viewerAccountId, ?array $statusRow = null): array
+    {
+        $origin = $this->accounts->find((int) $notificationRow['origin_account_id']);
+        $out = [
+            'id' => (string) (int) $notificationRow['id'],
+            'type' => (string) $notificationRow['type'],
+            'created_at' => $this->date((string) $notificationRow['created_at']),
+            'account' => $origin === null ? null : $this->account($origin, $viewerAccountId),
+            'status' => null,
+        ];
+        if ($statusRow !== null) {
+            $out['status'] = $this->status($statusRow, $viewerAccountId);
+        }
+
+        return $out;
+    }
+
     private function baseUrl(int $domainId, string $host): string
     {
         $base = $this->domains->getSetting($domainId, 'http.base_url');

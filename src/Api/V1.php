@@ -75,7 +75,10 @@ final class V1
         // Endpoints clients poll but Fedijet does not fill yet (phase 1):
         // they return empty collections, like Mastodon does when there is no data.
         $empty = fn (): Response => Response::json([]);
-        $r->get('/api/v1/notifications', $empty);
+        $r->get('/api/v1/notifications', fn (Ctx $x, Request $q): Response => self::notifications($x, $q));
+        $r->get('/api/v1/notifications/{id}', fn (Ctx $x, Request $q, array $p): Response => self::notification($x, (int) $p['id']));
+        $r->post('/api/v1/notifications/clear', fn (Ctx $x): Response => self::notificationsClear($x));
+        $r->post('/api/v1/notifications/{id}/dismiss', fn (Ctx $x, Request $q, array $p): Response => self::notificationsDismiss($x, (int) $p['id']));
         $r->get('/api/v1/conversations', fn (Ctx $x, Request $q): Response => self::conversations($x, $q));
         $r->post('/api/v1/conversations/{id}/read', fn (Ctx $x, Request $q, array $p): Response => self::conversationRead($x, (string) $p['id']));
         $r->delete('/api/v1/conversations/{id}', fn (Ctx $x, Request $q, array $p): Response => self::conversationDelete($x, (string) $p['id']));
@@ -359,6 +362,15 @@ final class V1
             }
         } else {
             $x->c->accounts()->follow($accountId, (int) $target['id']);
+            if (!(bool) $target['is_remote']) {
+                $x->c->notifications()->create(
+                    (int) $target['id'],
+                    'follow',
+                    $accountId,
+                    null,
+                    'follow:' . $accountId
+                );
+            }
         }
 
         $relationship = $x->c->serializers()->relationship($accountId, $target);
@@ -413,6 +425,17 @@ final class V1
         foreach ($mediaIds as $mid) {
             $x->c->media()->attach((int) $mid, $accountId, $statusId);
         }
+        foreach ($mentionedIds as $mentionedId) {
+            if ((int) $mentionedId !== $accountId) {
+                $x->c->notifications()->create(
+                    (int) $mentionedId,
+                    'mention',
+                    $accountId,
+                    $statusId,
+                    'mention:' . $statusId . ':' . $accountId
+                );
+            }
+        }
         $row = $x->c->statuses()->find($statusId) ?? throw new ApiError(500, 'Could not create status.');
         \Fedijet\Log\Log::debug('status: created', [
             'id' => $statusId,
@@ -429,13 +452,14 @@ final class V1
             . '/users/' . $x->account['username'] . '/statuses/' . $statusId;
         $x->c->db()->execute('UPDATE statuses SET uri = :u WHERE id = :i AND uri IS NULL', ['u' => $cUri, 'i' => $statusId]);
         $row['uri'] = $cUri;
+        $activity = \Fedijet\Fed\Activity::createActivity($x->c, $row);
         if (in_array($visibility, ['public', 'unlisted'], true)) {
-            \Fedijet\Fed\Deliver::toFollowers(
-                $x->c,
-                \Fedijet\Fed\Activity::createActivity($x->c, $row),
-                $user,
-                $accountId
-            );
+            \Fedijet\Fed\Deliver::toFollowers($x->c, $activity, $user, $accountId);
+        } else {
+            // Direct messages reach the mentioned remote accounts' inboxes.
+            foreach ($mentionedIds as $mentionedId) {
+                \Fedijet\Fed\Deliver::toActorInbox($x->c, $activity, $user, (int) $mentionedId);
+            }
         }
 
         return Response::json($x->c->serializers()->status($row, $accountId));
@@ -520,6 +544,15 @@ final class V1
         // Federate the like when the status (or its author) is remote.
         $isRemote = $row['uri'] !== null && $row['uri'] !== '';
         $author = $x->c->accounts()->find((int) $row['account_id']);
+        if ($favourite && $author !== null && !(bool) $author['is_remote'] && (int) $author['id'] !== $accountId) {
+            $x->c->notifications()->create(
+                (int) $author['id'],
+                'favourite',
+                $accountId,
+                $originalId,
+                'favourite:' . $originalId . ':' . $accountId
+            );
+        }
         if ($isRemote && $author !== null && (bool) $author['is_remote']) {
             $user = $x->requireUser();
             $base = \Fedijet\Fed\Actor::baseUrl($x->c, (int) $x->account['domain_id']);
@@ -566,6 +599,15 @@ final class V1
             // Mastodon returns the wrapper status with the original nested
             // inside; clients check the reblogged flag to confirm success.
             $wrapper = $x->c->statuses()->find((int) $existing['id']) ?? throw new ApiError(500, 'Could not reblog.');
+            if ($reblog && !$isRemoteAuthor && (int) $row['account_id'] !== $accountId) {
+                $x->c->notifications()->create(
+                    (int) $row['account_id'],
+                    'reblog',
+                    $accountId,
+                    $originalId,
+                    'reblog:' . $originalId . ':' . $accountId
+                );
+            }
             if ($isRemoteAuthor && $row['uri'] !== null) {
                 $user = $x->requireUser();
                 $base = \Fedijet\Fed\Actor::baseUrl($x->c, (int) $x->account['domain_id']);
@@ -640,7 +682,13 @@ final class V1
             $host = $mention[2] ?? '';
             $domain = $host === '' ? null : $x->c->domains()->findByHost(strtolower($host));
             if ($host !== '' && $domain === null) {
-                continue; // unknown remote domain
+                // Remote domain: resolve the mentioned actor (account row or
+                // webfinger) so federated mentions and DMs get delivered.
+                $remote = \Fedijet\Fed\Remote::resolveAccount($x->c, $mention[1] . '@' . strtolower($host));
+                if ($remote !== null) {
+                    $ids[] = (int) $remote['id'];
+                }
+                continue;
             }
             if ($host === '') {
                 // No domain given: prefer the active domain, fall back to any local match.
@@ -916,6 +964,58 @@ final class V1
             'statuses' => $statuses,
             'hashtags' => [],
         ]);
+    }
+
+    private static function notifications(Ctx $x, Request $q): Response
+    {
+        $accountId = $x->requireAccountId();
+        $rows = $x->c->notifications()->forAccount(
+            $accountId,
+            $q->str('max_id') ?: null,
+            (int) $q->str('limit', '30')
+        );
+        $out = [];
+        foreach ($rows as $row) {
+            $status = null;
+            if ($row['status_id'] !== null && in_array($row['type'], ['mention', 'favourite', 'reblog', 'status'], true)) {
+                $status = $x->c->statuses()->find((int) $row['status_id']);
+                if ($status === null) {
+                    continue; // deleted status - skip the notification
+                }
+            }
+            $out[] = $x->c->serializers()->notification($row, $accountId, $status);
+        }
+
+        return Response::json($out);
+    }
+
+    private static function notification(Ctx $x, int $id): Response
+    {
+        $accountId = $x->requireAccountId();
+        $rows = $x->c->notifications()->forAccount($accountId, null, 200);
+        foreach ($rows as $row) {
+            if ((int) $row['id'] === $id) {
+                $status = $row['status_id'] !== null ? $x->c->statuses()->find((int) $row['status_id']) : null;
+
+                return Response::json($x->c->serializers()->notification($row, $accountId, $status));
+            }
+        }
+
+        throw new ApiError(404, 'Record not found.');
+    }
+
+    private static function notificationsClear(Ctx $x): Response
+    {
+        $x->c->notifications()->clear($x->requireAccountId());
+
+        return Response::json([]);
+    }
+
+    private static function notificationsDismiss(Ctx $x, int $id): Response
+    {
+        $x->c->notifications()->dismiss($x->requireAccountId(), $id);
+
+        return Response::json([]);
     }
 
     private static function pushSubscriptionStub(): Response

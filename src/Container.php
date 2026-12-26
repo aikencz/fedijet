@@ -48,6 +48,11 @@ final class Container
         return $this->get(Repo\StatusRepo::class, fn (): Repo\StatusRepo => new Repo\StatusRepo($this->db()));
     }
 
+    public function notifications(): Repo\NotificationRepo
+    {
+        return $this->get(Repo\NotificationRepo::class, fn (): Repo\NotificationRepo => new Repo\NotificationRepo($this->db()));
+    }
+
     public function media(): Repo\MediaRepo
     {
         return $this->get(Repo\MediaRepo::class, fn (): Repo\MediaRepo => new Repo\MediaRepo($this->db()));
