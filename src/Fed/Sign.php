@@ -17,7 +17,8 @@ final class Sign
 
     public static function date(): string
     {
-        return gmdate('D, d M Y H:i:s') . ' UTC';
+        // RFC 2616 IMF-fixdate requires the literal "GMT" zone, not "UTC".
+        return gmdate('D, d M Y H:i:s') . ' GMT';
     }
 
     /**
