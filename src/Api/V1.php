@@ -19,6 +19,11 @@ final class V1
     {
         // Unauthenticated
         $r->get('/api/v1/instance', fn (Ctx $x, Request $q): Response => self::instance($x), auth: false);
+        $r->get('/api/v2/instance', fn (Ctx $x, Request $q): Response => self::instanceV2($x), auth: false);
+        $r->get('/api/v2/filters', fn (Ctx $x): Response => Response::json([]));
+        $r->get('/api/v1/push/subscription', fn (Ctx $x): Response => self::pushSubscriptionStub());
+        $r->post('/api/v1/push/subscription', fn (Ctx $x): Response => self::pushSubscriptionStub());
+        $r->delete('/api/v1/push/subscription', fn (Ctx $x): Response => Response::json([]));
         $r->get('/api/v1/instance/peers', fn (): Response => Response::json([]));
         $r->get('/api/v1/custom_emojis', fn (): Response => Response::json([]));
         $r->get('/api/v1/filters', fn (Ctx $x): Response => Response::json([]), auth: false);
@@ -910,6 +915,51 @@ final class V1
             'accounts' => $accounts,
             'statuses' => $statuses,
             'hashtags' => [],
+        ]);
+    }
+
+    private static function pushSubscriptionStub(): Response
+    {
+        // Fedilab registers a push subscription on login; we accept it and
+        // report an inactive Web Push endpoint (no push server in this phase).
+        return Response::json([
+            'id' => '1',
+            'endpoint' => '',
+            'alerts' => [],
+            'server_key' => '',
+            'policy' => 'none',
+        ]);
+    }
+
+    private static function instanceV2(Ctx $x): Response
+    {
+        $base = \Fedijet\Fed\Actor::baseUrl($x->c, $x->domain['id']);
+        $users = count($x->c->users()->all($x->domain['id']));
+
+        return Response::json([
+            'domain' => $x->domain['host'],
+            'title' => $x->domain['host'],
+            'version' => '4.0.0 (compatible; Fedijet 0.1)',
+            'source_url' => 'https://github.com/aikencz/fedijet',
+            'description' => 'Fedijet instance ' . $x->domain['host'],
+            'usage' => ['users' => ['active_month' => $users]],
+            'thumbnail' => ['url' => $base . '/media/default_header.png'],
+            'languages' => ['en'],
+            'configuration' => [
+                'urls' => [],
+                'accounts' => ['max_featured_tags' => 10],
+                'statuses' => [
+                    'max_characters' => 5000,
+                    'max_media_attachments' => 4,
+                    'characters_reserved_per_url' => 23,
+                ],
+            ],
+            'registrations' => [
+                'enabled' => false,
+                'approval_required' => false,
+            ],
+            'contact' => ['email' => '', 'account' => null],
+            'rules' => [],
         ]);
     }
 
