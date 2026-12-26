@@ -313,11 +313,53 @@ final class V1
         if ((int) $target['id'] === $accountId) {
             throw new ApiError(422, 'You cannot follow yourself.');
         }
-        $follow
-            ? $x->c->accounts()->follow($accountId, (int) $target['id'])
-            : $x->c->accounts()->unfollow($accountId, (int) $target['id']);
+        $user = $x->requireUser();
+        $base = \Fedijet\Fed\Actor::baseUrl($x->c, (int) $x->account['domain_id']);
+        $actorUri = $base . '/users/' . $x->account['username'];
+        $targetUri = (bool) $target['is_remote']
+            ? (string) $target['uri']
+            : \Fedijet\Fed\Actor::baseUrl($x->c, (int) $target['domain_id']) . '/users/' . $target['username'];
 
-        return Response::json($x->c->serializers()->relationship($accountId, $target));
+        if ($follow && (bool) $target['is_remote']) {
+            // Remote follow: pending until their Accept arrives.
+            $apId = $actorUri . '/follows/' . bin2hex(random_bytes(8));
+            $x->c->accounts()->follow($accountId, (int) $target['id']);
+            $x->c->db()->execute(
+                'UPDATE follows SET pending = true, ap_id = :a WHERE account_id = :f AND target_account_id = :t',
+                ['a' => $apId, 'f' => $accountId, 't' => (int) $target['id']]
+            );
+            \Fedijet\Fed\Deliver::toActorInbox(
+                $x->c,
+                \Fedijet\Fed\Activity::followActivity($actorUri, $targetUri, $apId),
+                $user,
+                (int) $target['id']
+            );
+        } elseif (!$follow) {
+            $x->c->accounts()->unfollow($accountId, (int) $target['id']);
+            if ((bool) $target['is_remote']) {
+                // Best effort: tell the remote server we no longer follow.
+                $apId = $actorUri . '/follows/' . bin2hex(random_bytes(8));
+                $f = \Fedijet\Fed\Activity::followActivity($actorUri, $targetUri, $apId);
+                \Fedijet\Fed\Deliver::toActorInbox(
+                    $x->c,
+                    \Fedijet\Fed\Activity::undoActivity($actorUri, $f),
+                    $user,
+                    (int) $target['id']
+                );
+            }
+        } else {
+            $x->c->accounts()->follow($accountId, (int) $target['id']);
+        }
+
+        $relationship = $x->c->serializers()->relationship($accountId, $target);
+        if ((bool) $target['is_remote']) {
+            $relationship['requested'] = $follow && $x->c->db()->queryOne(
+                'SELECT 1 FROM follows WHERE account_id = :a AND target_account_id = :t AND pending = true',
+                ['a' => $accountId, 't' => (int) $target['id']]
+            ) !== null;
+        }
+
+        return Response::json($relationship);
     }
 
     private static function postStatus(Ctx $x, Request $q): Response
@@ -362,6 +404,19 @@ final class V1
             $x->c->media()->attach((int) $mid, $accountId, $statusId);
         }
         $row = $x->c->statuses()->find($statusId) ?? throw new ApiError(500, 'Could not create status.');
+        // Canonical AP URI for local statuses so remote interactions can map back.
+        $cUri = \Fedijet\Fed\Actor::baseUrl($x->c, (int) $x->account['domain_id'])
+            . '/users/' . $x->account['username'] . '/statuses/' . $statusId;
+        $x->c->db()->execute('UPDATE statuses SET uri = :u WHERE id = :i AND uri IS NULL', ['u' => $cUri, 'i' => $statusId]);
+        $row['uri'] = $cUri;
+        if (in_array($visibility, ['public', 'unlisted'], true)) {
+            \Fedijet\Fed\Deliver::toFollowers(
+                $x->c,
+                \Fedijet\Fed\Activity::createActivity($x->c, $row),
+                $user,
+                $accountId
+            );
+        }
 
         return Response::json($x->c->serializers()->status($row, $accountId));
     }
@@ -387,9 +442,20 @@ final class V1
         if ((int) $row['account_id'] !== $accountId) {
             throw new ApiError(403, 'You can only delete your own statuses.');
         }
+        $user = $x->requireUser();
+        $base = \Fedijet\Fed\Actor::baseUrl($x->c, (int) $x->account['domain_id']);
+        $statusUri = $row['uri'] !== null && $row['uri'] !== ''
+            ? (string) $row['uri']
+            : $base . '/users/' . $row['username'] . '/statuses/' . $id;
         $x->c->statuses()->softDelete($id);
         // Deleting a status also removes all boosts of it.
         $x->c->statuses()->softDeleteWhere('reblog_of_id = :i', ['i' => $id]);
+        \Fedijet\Fed\Deliver::toFollowers(
+            $x->c,
+            \Fedijet\Fed\Activity::deleteActivity($base . '/users/' . $row['username'], $statusUri),
+            $user,
+            $accountId
+        );
 
         return Response::json(['text' => 'Status deleted.']);
     }
@@ -431,6 +497,22 @@ final class V1
             ? $x->c->statuses()->favourite($accountId, $originalId)
             : $x->c->statuses()->unfavourite($accountId, $originalId);
 
+        // Federate the like when the status (or its author) is remote.
+        $isRemote = $row['uri'] !== null && $row['uri'] !== '';
+        $author = $x->c->accounts()->find((int) $row['account_id']);
+        if ($isRemote && $author !== null && (bool) $author['is_remote']) {
+            $user = $x->requireUser();
+            $base = \Fedijet\Fed\Actor::baseUrl($x->c, (int) $x->account['domain_id']);
+            $actorUri = $base . '/users/' . $x->account['username'];
+            $like = \Fedijet\Fed\Activity::likeActivity($actorUri, (string) $row['uri'], $actorUri . '#likes/' . $originalId);
+            \Fedijet\Fed\Deliver::toActorInbox(
+                $x->c,
+                $favourite ? $like : \Fedijet\Fed\Activity::undoActivity($actorUri, $like),
+                $user,
+                (int) $author['id']
+            );
+        }
+
         return Response::json($x->c->serializers()->status($row, $accountId));
     }
 
@@ -439,6 +521,8 @@ final class V1
         $accountId = $x->requireAccountId();
         $row = self::resolveOriginal($x, $id);
         $originalId = (int) $row['id'];
+        $author = $x->c->accounts()->find((int) $row['account_id']);
+        $isRemoteAuthor = $author !== null && (bool) $author['is_remote'];
         if ($reblog) {
             $existing = $x->c->db()->queryOne(
                 'SELECT id FROM statuses WHERE account_id = :a AND reblog_of_id = :r AND deleted_at IS NULL',
@@ -462,6 +546,17 @@ final class V1
             // Mastodon returns the wrapper status with the original nested
             // inside; clients check the reblogged flag to confirm success.
             $wrapper = $x->c->statuses()->find((int) $existing['id']) ?? throw new ApiError(500, 'Could not reblog.');
+            if ($isRemoteAuthor && $row['uri'] !== null) {
+                $user = $x->requireUser();
+                $base = \Fedijet\Fed\Actor::baseUrl($x->c, (int) $x->account['domain_id']);
+                $actorUri = $base . '/users/' . $x->account['username'];
+                $announce = \Fedijet\Fed\Activity::announceActivity(
+                    $actorUri,
+                    (string) $row['uri'],
+                    $actorUri . '/announces/' . $existing['id']
+                );
+                \Fedijet\Fed\Deliver::toActorInbox($x->c, $announce, $user, (int) $author['id']);
+            }
             $json = $x->c->serializers()->status($wrapper, $accountId);
             $json['reblogged'] = true;
             if (isset($json['reblog'])) {
@@ -476,6 +571,17 @@ final class V1
             'UPDATE statuses SET deleted_at = now() WHERE account_id = :a AND reblog_of_id = :r AND deleted_at IS NULL',
             ['a' => $accountId, 'r' => $originalId]
         );
+        if ($isRemoteAuthor && $row['uri'] !== null) {
+            $user = $x->requireUser();
+            $base = \Fedijet\Fed\Actor::baseUrl($x->c, (int) $x->account['domain_id']);
+            $actorUri = $base . '/users/' . $x->account['username'];
+            $announce = \Fedijet\Fed\Activity::announceActivity(
+                $actorUri,
+                (string) $row['uri'],
+                $actorUri . '/announces/' . $originalId
+            );
+            \Fedijet\Fed\Deliver::toActorInbox($x->c, \Fedijet\Fed\Activity::undoActivity($actorUri, $announce), $user, (int) $author['id']);
+        }
         $json = $x->c->serializers()->status($row, $accountId);
         $json['reblogged'] = false;
 
@@ -520,22 +626,17 @@ final class V1
                 // No domain given: prefer the active domain, fall back to any local match.
                 $row = $x->c->db()->queryOne(
                     'SELECT a.id FROM accounts a
-                     JOIN users u ON u.id = a.user_id
-                     JOIN domains d ON d.id = a.domain_id
-                     WHERE u.disabled = false AND lower(u.username) = lower(:n) AND d.id = :d',
+                     WHERE a.disabled = false AND a.is_remote = false AND lower(a.username) = lower(:n) AND a.domain_id = :d',
                     ['n' => $mention[1], 'd' => $x->domain['id']]
                 ) ?? $x->c->db()->queryOne(
                     'SELECT a.id FROM accounts a
-                     JOIN users u ON u.id = a.user_id
-                     WHERE u.disabled = false AND lower(u.username) = lower(:n)',
+                     WHERE a.disabled = false AND a.is_remote = false AND lower(a.username) = lower(:n)',
                     ['n' => $mention[1]]
                 );
             } else {
                 $row = $x->c->db()->queryOne(
                     'SELECT a.id FROM accounts a
-                     JOIN users u ON u.id = a.user_id
-                     JOIN domains d ON d.id = a.domain_id
-                     WHERE u.disabled = false AND lower(u.username) = lower(:n) AND d.host = :h',
+                     WHERE a.disabled = false AND lower(a.username) = lower(:n) AND a.host = :h',
                     ['n' => $mention[1], 'h' => strtolower($host)]
                 );
             }
@@ -751,32 +852,36 @@ final class V1
             $params = ['p' => '%' . str_replace(['%', '_'], ['\\%', '\\_'], strtolower($name)) . '%', 'limit' => $limit];
             if ($termHost !== null && $termHost !== '') {
                 $params['h'] = strtolower($termHost);
-                $cond = 'd.host = :h AND lower(u.username) LIKE :p';
+                $cond = 'a.host = :h AND lower(a.username) LIKE :p';
             } else {
-                $cond = 'lower(u.username) LIKE :p';
+                $cond = 'lower(a.username) LIKE :p';
             }
             $rows = $x->c->db()->query(
-                "SELECT a.*, u.username, d.host AS domain_host
+                "SELECT a.*, a.username, a.host AS domain_host
                  FROM accounts a
-                 JOIN users u ON u.id = a.user_id
-                 JOIN domains d ON d.id = a.domain_id
-                 WHERE u.disabled = false AND {$cond}
-                 ORDER BY u.username
+                 WHERE a.disabled = false AND {$cond}
+                 ORDER BY a.username
                  LIMIT :limit",
                 $params
             );
             $accounts = array_map(fn (array $r): array => $x->c->serializers()->account($r, $accountId, $x->domain['host']), $rows);
+            if ($termHost !== null && $termHost !== '' && $rows === []
+                && $x->c->domains()->findByHost(strtolower($termHost)) === null) {
+                // Unknown remote domain: resolve via webfinger so users can be found and followed.
+                $remote = \Fedijet\Fed\Remote::resolveAccount($x->c, $name . '@' . strtolower($termHost));
+                if ($remote !== null) {
+                    $accounts[] = $x->c->serializers()->account($remote, $accountId, $x->domain['host']);
+                }
+            }
         }
 
         $statuses = [];
         if ($term !== '' && ($type === '' || $type === 'statuses')) {
             $rows = $x->c->db()->query(
-                "SELECT s.*, u.username, d.host AS domain_host
+                "SELECT s.*, a.username, a.host AS domain_host
                  FROM statuses s
                  JOIN accounts a ON a.id = s.account_id
-                 JOIN users u ON u.id = a.user_id
-                 JOIN domains d ON d.id = s.domain_id
-                 WHERE s.deleted_at IS NULL AND u.disabled = false
+                                                   WHERE s.deleted_at IS NULL AND a.disabled = false
                    AND s.domain_id = :d AND s.visibility IN ('public', 'unlisted')
                    AND s.content ILIKE :p
                  ORDER BY s.id DESC

@@ -61,9 +61,11 @@ final class DomainRepo
 
     public function getSetting(?int $domainId, string $key, mixed $default = null): mixed
     {
-        $row = $domainId === null
-            ? $this->db->queryOne('SELECT value FROM config WHERE domain_id IS NULL AND key = :k', ['k' => $key])
-            : $this->db->queryOne('SELECT value FROM config WHERE domain_id = :d AND key = :k', ['d' => $domainId, 'k' => $key]);
+        // Global scope is stored with the sentinel domain_id = 0.
+        $row = $this->db->queryOne(
+            'SELECT value FROM config WHERE domain_id = :d AND key = :k',
+            ['d' => $domainId ?? 0, 'k' => $key]
+        );
         if ($row !== null) {
             return json_decode((string) $row['value'], true);
         }
@@ -80,7 +82,7 @@ final class DomainRepo
         $this->db->execute(
             'INSERT INTO config (domain_id, key, value) VALUES (:d, :k, :v::jsonb)
              ON CONFLICT (domain_id, key) DO UPDATE SET value = excluded.value',
-            ['d' => $domainId, 'k' => $key, 'v' => $json]
+            ['d' => $domainId ?? 0, 'k' => $key, 'v' => $json]
         );
     }
 

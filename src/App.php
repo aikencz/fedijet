@@ -52,6 +52,7 @@ final class App
     {
         $this->router = new Router();
         Api\V1::routes($this->router, $this->c);
+        \Fedijet\Fed\Fed::routes($this->router);
     }
 
     public function run(Request $req): Response
@@ -77,6 +78,17 @@ final class App
             $host = $req->host();
             if ($host !== '') {
                 $domain = $this->c->domains()->findByHost($host);
+                if ($domain === null) {
+                    // Development setups may serve several domains through one
+                    // host (http.base_url per domain); match those too.
+                    foreach ($this->c->domains()->all() as $candidate) {
+                        $base = $this->c->domains()->getSetting($candidate['id'], 'http.base_url');
+                        if (is_string($base) && strtolower((string) (parse_url($base, PHP_URL_HOST) ?? '')) === $host) {
+                            $domain = $candidate;
+                            break;
+                        }
+                    }
+                }
                 if ($domain === null) {
                     $defaultHost = $this->c->domains()->getSetting(null, 'domain.default');
                     if (is_string($defaultHost)) {

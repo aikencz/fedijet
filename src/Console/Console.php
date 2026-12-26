@@ -180,6 +180,22 @@ final class Console
 
                 return 0;
 
+            case 'keys:generate':
+                foreach ($this->c->users()->all() as $user) {
+                    $row = $this->c->db()->queryOne('SELECT public_key FROM users WHERE id = :i', ['i' => $user['id']]);
+                    if ($row !== null && $row['public_key'] !== null) {
+                        continue;
+                    }
+                    [$publicKey, $privateKey] = \Fedijet\Fed\Keys::generate();
+                    $this->c->db()->execute(
+                        'UPDATE users SET public_key = :pk, private_key = :pr WHERE id = :i',
+                        ['pk' => $publicKey, 'pr' => $privateKey, 'i' => $user['id']]
+                    );
+                    echo "Generated keypair for {$user['username']}.\n";
+                }
+
+                return 0;
+
             default:
                 echo <<<'TXT'
 Fedijet console
@@ -201,6 +217,7 @@ Commands:
   token:revoke <token>
   status:list-boosts
   status:delete <status-or-wrapper-id>
+  keys:generate                   Generate missing ActivityPub keypairs for users
 
 TXT;
 

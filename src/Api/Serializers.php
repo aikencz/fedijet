@@ -28,12 +28,17 @@ final class Serializers
         $host = (string) $accountRow['domain_host'];
         $username = (string) $accountRow['username'];
         $id = (int) $accountRow['id'];
+        $isRemote = (bool) ($accountRow['is_remote'] ?? false);
         $sameDomain = $viewerDomainHost === null || $viewerDomainHost === $host;
-        $acct = $sameDomain ? $username : $username . '@' . $host;
+        $acct = ($isRemote || !$sameDomain) ? $username . '@' . $host : $username;
         /** @var array<int, array<string, mixed>> $followers */
         $followers = $this->accounts->followersOf($id);
         $following = $this->accounts->followingOf($id);
         $fields = $this->fields($accountRow);
+        $baseUrl = $isRemote ? '' : $this->baseUrl((int) ($accountRow['domain_id'] ?? 0), $host);
+        $url = $isRemote
+            ? (string) ($accountRow['url'] ?? $accountRow['uri'] ?? "https://{$host}/@{$username}")
+            : "{$baseUrl}/@{$username}";
 
         return [
             'id' => (string) $id,
@@ -46,12 +51,12 @@ final class Serializers
             'group' => false,
             'created_at' => $this->date((string) $accountRow['created_at']),
             'note' => (string) $accountRow['note'],
-            'url' => "https://{$host}/@{$username}",
-            'uri' => "https://{$host}/users/{$username}",
-            'avatar' => "https://{$host}/media/default_avatar",
-            'avatar_static' => "https://{$host}/media/default_avatar",
-            'header' => "https://{$host}/media/default_header",
-            'header_static' => "https://{$host}/media/default_header",
+            'url' => $url,
+            'uri' => $isRemote ? (string) ($accountRow['uri'] ?? $url) : "{$baseUrl}/users/{$username}",
+            'avatar' => "{$url}/avatar.png",
+            'avatar_static' => "{$url}/avatar.png",
+            'header' => $isRemote ? ($accountRow['url'] ?? '') . '/header.png' : "{$baseUrl}/media/default_header",
+            'header_static' => $isRemote ? ($accountRow['url'] ?? '') . '/header.png' : "{$baseUrl}/media/default_header",
             'followers_count' => count($followers),
             'following_count' => count($following),
             'statuses_count' => count($this->statuses->byAccount($id, $viewerAccountId, null, 200)),
@@ -60,6 +65,16 @@ final class Serializers
             'emojis' => [],
             'following' => $this->accounts->follows($viewerAccountId, $id),
         ];
+    }
+
+    private function baseUrl(int $domainId, string $host): string
+    {
+        $base = $this->domains->getSetting($domainId, 'http.base_url');
+        if (is_string($base) && $base !== '') {
+            return rtrim($base, '/');
+        }
+
+        return 'https://' . $host;
     }
 
     /** @param array<string, mixed> $userRow @param array<string, mixed> $accountRow */
@@ -91,6 +106,12 @@ final class Serializers
         $replies = $this->statuses->context($id)[1];
         $reblogs = $this->statuses->reblogsOf($id);
 
+        $isRemote = $account !== null && (bool) ($account['is_remote'] ?? false);
+        $statusUri = (string) ($statusRow['uri'] ?? '')
+            ?: sprintf('https://%s/users/%s/statuses/%d', $statusRow['domain_host'], $statusRow['username'], $id);
+        $content = (bool) ($statusRow['content_is_html'] ?? false)
+            ? (string) $statusRow['content']
+            : $this->htmlContent((string) $statusRow['content']);
         $status = [
             'id' => (string) $id,
             'created_at' => $this->date((string) $statusRow['created_at']),
@@ -100,8 +121,8 @@ final class Serializers
             'spoiler_text' => (string) $statusRow['spoiler_text'],
             'visibility' => (string) $statusRow['visibility'],
             'language' => $statusRow['language'],
-            'uri' => sprintf('https://%s/users/%s/statuses/%d', $statusRow['domain_host'], $statusRow['username'], $id),
-            'url' => sprintf('https://%s/@%s/%d', $statusRow['domain_host'], $statusRow['username'], $id),
+            'uri' => $statusUri,
+            'url' => $statusUri,
             'replies_count' => count($replies),
             'reblogs_count' => count($reblogs),
             'favourites_count' => $favCount,
@@ -110,7 +131,7 @@ final class Serializers
             'muted' => false,
             'bookmarked' => false,
             'pinned' => false,
-            'content' => $this->htmlContent((string) $statusRow['content']),
+            'content' => $content,
             'filtered' => [],
             'reblog' => null,
             'account' => $account === null ? null : $this->account($account, $viewerAccountId, (string) $statusRow['domain_host']),

@@ -16,11 +16,9 @@ final class AccountRepo
     public function find(int $id): ?array
     {
         return $this->db->queryOne(
-            'SELECT a.*, u.username, u.disabled, d.host AS domain_host
+            'SELECT a.*, a.username, a.disabled, a.host AS domain_host
              FROM accounts a
-             JOIN users u ON u.id = a.user_id
-             JOIN domains d ON d.id = a.domain_id
-             WHERE a.id = :i',
+                                       WHERE a.id = :i',
             ['i' => $id]
         );
     }
@@ -29,11 +27,9 @@ final class AccountRepo
     public function findByUserId(int $userId): ?array
     {
         return $this->db->queryOne(
-            'SELECT a.*, u.username, u.disabled, d.host AS domain_host
+            'SELECT a.*, a.username, a.disabled, a.host AS domain_host
              FROM accounts a
-             JOIN users u ON u.id = a.user_id
-             JOIN domains d ON d.id = a.domain_id
-             WHERE a.user_id = :i',
+                                       WHERE a.user_id = :i',
             ['i' => $userId]
         );
     }
@@ -89,18 +85,16 @@ final class AccountRepo
     /** @return array<int, array<string, mixed>> */
     public function followingOf(int $accountId): array
     {
-        return $this->accountsWhere('a.id IN (SELECT target_account_id FROM follows WHERE account_id = :i)', ['i' => $accountId]);
+        return $this->accountsWhere('a.id IN (SELECT target_account_id FROM follows WHERE account_id = :i AND pending = false)', ['i' => $accountId]);
     }
 
     /** @param array<string, mixed> $params @return array<int, array<string, mixed>> */
     private function accountsWhere(string $where, array $params): array
     {
         return $this->db->query(
-            "SELECT a.*, u.username, u.disabled, d.host AS domain_host
+            "SELECT a.*, a.username, a.disabled, a.host AS domain_host
              FROM accounts a
-             JOIN users u ON u.id = a.user_id
-             JOIN domains d ON d.id = a.domain_id
-             WHERE {$where} AND u.disabled = false",
+                                       WHERE {$where} AND a.disabled = false",
             $params
         );
     }

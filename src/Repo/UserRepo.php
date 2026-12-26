@@ -19,7 +19,7 @@ final class UserRepo
     public function findById(int $id): ?array
     {
         $row = $this->db->queryOne(
-            'SELECT id, domain_id, username, email, role, disabled FROM users WHERE id = :i',
+            'SELECT id, domain_id, username, email, role, disabled, public_key, private_key, created_at FROM users WHERE id = :i',
             ['i' => $id]
         );
 
@@ -30,7 +30,7 @@ final class UserRepo
     public function findByUsername(int $domainId, string $username): ?array
     {
         $row = $this->db->queryOne(
-            'SELECT id, domain_id, username, email, role, disabled FROM users
+            'SELECT id, domain_id, username, email, role, disabled, public_key, private_key, created_at FROM users
              WHERE domain_id = :d AND lower(username) = lower(:u)',
             ['d' => $domainId, 'u' => $username]
         );
@@ -62,8 +62,14 @@ final class UserRepo
             );
             $userId = $this->db->lastInsertId('users_id_seq');
             $this->db->execute(
-                'INSERT INTO accounts (user_id, domain_id, display_name) VALUES (:u, :d, :n)',
-                ['u' => $userId, 'd' => $domainId, 'n' => $username]
+                'INSERT INTO accounts (user_id, domain_id, display_name, username, host)
+                 VALUES (:u, :d, :n, :un, :ho)',
+                ['u' => $userId, 'd' => $domainId, 'n' => $username, 'un' => $username, 'ho' => $this->domainHost($domainId)]
+            );
+            [$publicKey, $privateKey] = \Fedijet\Fed\Keys::generate();
+            $this->db->execute(
+                'UPDATE users SET public_key = :pk, private_key = :pr WHERE id = :i',
+                ['pk' => $publicKey, 'pr' => $privateKey, 'i' => $userId]
             );
 
             return $userId;
@@ -92,6 +98,14 @@ final class UserRepo
     public function setDisabled(int $userId, bool $disabled): void
     {
         $this->db->execute('UPDATE users SET disabled = :d WHERE id = :i', ['d' => $disabled, 'i' => $userId]);
+        $this->db->execute('UPDATE accounts SET disabled = :d WHERE user_id = :i', ['d' => $disabled, 'i' => $userId]);
+    }
+
+    private function domainHost(int $domainId): string
+    {
+        $row = $this->db->queryOne('SELECT host FROM domains WHERE id = :i', ['i' => $domainId]);
+
+        return $row === null ? '' : (string) $row['host'];
     }
 
     /**
@@ -142,6 +156,9 @@ final class UserRepo
             'email' => $row['email'] === null ? null : (string) $row['email'],
             'role' => (string) $row['role'],
             'disabled' => (bool) $row['disabled'],
+            'public_key' => $row['public_key'] ?? null,
+            'private_key' => $row['private_key'] ?? null,
+            'created_at' => $row['created_at'] ?? null,
         ];
     }
 }

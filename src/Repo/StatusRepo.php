@@ -16,19 +16,17 @@ final class StatusRepo
     public function find(int $id): ?array
     {
         return $this->db->queryOne(
-            'SELECT s.*, u.username, d.host AS domain_host
+            'SELECT s.*, a.username, a.host AS domain_host
              FROM statuses s
              JOIN accounts a ON a.id = s.account_id
-             JOIN users u ON u.id = a.user_id
-             JOIN domains d ON d.id = s.domain_id
-             WHERE s.id = :i AND s.deleted_at IS NULL AND u.disabled = false',
+                                       WHERE s.id = :i AND s.deleted_at IS NULL AND a.disabled = false',
             ['i' => $id]
         );
     }
 
 
     /** @param array<int, int> $mentionedAccountIds */
-    public function create(int $domainId, int $accountId, string $content, string $visibility, ?int $inReplyTo, ?string $language, string $spoilerText = '', bool $sensitive = false, ?int $reblogOf = null, array $mentionedAccountIds = []): int
+    public function create(?int $domainId, int $accountId, string $content, string $visibility, ?int $inReplyTo, ?string $language, string $spoilerText = '', bool $sensitive = false, ?int $reblogOf = null, array $mentionedAccountIds = []): int
     {
         $this->db->execute(
             'INSERT INTO statuses (domain_id, account_id, in_reply_to_id, reblog_of_id, content, spoiler_text, visibility, sensitive, language)
@@ -110,7 +108,7 @@ final class StatusRepo
     /** @return array<int, array<string, mixed>> */
     public function homeTimeline(int $accountId, ?string $maxId = null, ?string $sinceId = null, int $limit = 20): array
     {
-        $where = ['s.deleted_at IS NULL', 'u.disabled = false',
+        $where = ['s.deleted_at IS NULL', 'a.disabled = false',
             '(s.reblog_of_id IS NULL OR EXISTS (SELECT 1 FROM statuses o WHERE o.id = s.reblog_of_id AND o.deleted_at IS NULL))'];
         $params = ['limit' => min(max($limit, 1), 40)];
         if ($maxId !== null) {
@@ -124,14 +122,12 @@ final class StatusRepo
         $w = implode(' AND ', $where);
 
         return $this->db->query(
-            "SELECT s.*, u.username, d.host AS domain_host
+            "SELECT s.*, a.username, a.host AS domain_host
              FROM statuses s
              JOIN accounts a ON a.id = s.account_id
-             JOIN users u ON u.id = a.user_id
-             JOIN domains d ON d.id = s.domain_id
-             WHERE {$w}
+                                       WHERE {$w}
                AND (s.account_id = :me
-                    OR s.account_id IN (SELECT target_account_id FROM follows WHERE account_id = :me))
+                    OR s.account_id IN (SELECT target_account_id FROM follows WHERE account_id = :me AND pending = false))
                AND (
                     s.account_id = :me2
                     OR s.visibility IN ('public', 'unlisted')
@@ -157,12 +153,10 @@ final class StatusRepo
         }
 
         return $this->db->query(
-            "SELECT s.*, u.username, d.host AS domain_host
+            "SELECT s.*, a.username, a.host AS domain_host
              FROM statuses s
              JOIN accounts a ON a.id = s.account_id
-             JOIN users u ON u.id = a.user_id
-             JOIN domains d ON d.id = s.domain_id
-             WHERE s.deleted_at IS NULL AND u.disabled = false
+                                       WHERE s.deleted_at IS NULL AND a.disabled = false
                AND s.visibility IN ('public', 'unlisted')
                AND (s.reblog_of_id IS NULL OR EXISTS (SELECT 1 FROM statuses o WHERE o.id = s.reblog_of_id AND o.deleted_at IS NULL))
                AND {$domainCond}
@@ -180,12 +174,12 @@ final class StatusRepo
             $vis = $visibilityFilter === '' ? 'true' : 's.visibility = :v';
         } elseif ($visibilityFilter === '') {
             $vis = "(s.visibility IN ('public', 'unlisted')
-                    OR (s.visibility = 'private' AND EXISTS (SELECT 1 FROM follows f WHERE f.account_id = :viewer AND f.target_account_id = s.account_id))
+                    OR (s.visibility = 'private' AND EXISTS (SELECT 1 FROM follows f WHERE f.account_id = :viewer AND f.target_account_id = s.account_id AND f.pending = false))
                     OR (s.visibility = 'direct' AND EXISTS (SELECT 1 FROM mentions m WHERE m.status_id = s.id AND m.account_id = :viewer)))";
         } elseif (in_array($visibilityFilter, ['public', 'unlisted'], true)) {
             $vis = "s.visibility IN ('public', 'unlisted')";
         } elseif ($visibilityFilter === 'private') {
-            $vis = "s.visibility = 'private' AND EXISTS (SELECT 1 FROM follows f WHERE f.account_id = :viewer AND f.target_account_id = s.account_id)";
+            $vis = "s.visibility = 'private' AND EXISTS (SELECT 1 FROM follows f WHERE f.account_id = :viewer AND f.target_account_id = s.account_id AND f.pending = false)";
         } elseif ($visibilityFilter === 'direct') {
             $vis = "s.visibility = 'direct' AND EXISTS (SELECT 1 FROM mentions m WHERE m.status_id = s.id AND m.account_id = :viewer)";
         } else {
@@ -203,12 +197,10 @@ final class StatusRepo
         }
 
         return $this->db->query(
-            "SELECT s.*, u.username, d.host AS domain_host
+            "SELECT s.*, a.username, a.host AS domain_host
              FROM statuses s
              JOIN accounts a ON a.id = s.account_id
-             JOIN users u ON u.id = a.user_id
-             JOIN domains d ON d.id = s.domain_id
-             WHERE s.deleted_at IS NULL AND u.disabled = false AND s.account_id = :a
+                                       WHERE s.deleted_at IS NULL AND a.disabled = false AND s.account_id = :a
                AND (s.reblog_of_id IS NULL OR EXISTS (SELECT 1 FROM statuses o WHERE o.id = s.reblog_of_id AND o.deleted_at IS NULL)) AND {$vis}
              ORDER BY s.id DESC
              LIMIT :limit",
@@ -220,13 +212,11 @@ final class StatusRepo
     public function favouritesOf(int $accountId, int $limit = 20): array
     {
         return $this->db->query(
-            'SELECT s.*, u.username, d.host AS domain_host, f.created_at AS fav_at
+            'SELECT s.*, a.username, a.host AS domain_host, f.created_at AS fav_at
              FROM favourites f
              JOIN statuses s ON s.id = f.status_id AND s.deleted_at IS NULL
              JOIN accounts a ON a.id = s.account_id
-             JOIN users u ON u.id = a.user_id
-             JOIN domains d ON d.id = s.domain_id
-             WHERE f.account_id = :a AND u.disabled = false
+                                       WHERE f.account_id = :a AND a.disabled = false
              ORDER BY f.created_at DESC
              LIMIT :limit',
             ['a' => $accountId, 'limit' => min(max($limit, 1), 40)]
@@ -248,12 +238,10 @@ final class StatusRepo
         return array_map(static function (array $r): array {
             return ['account_id' => (int) $r['account_id'], 'username' => (string) $r['username'], 'domain_host' => (string) $r['domain_host']];
         }, $this->db->query(
-            'SELECT m.account_id, u.username, d.host AS domain_host
+            'SELECT m.account_id, a.username, a.host AS domain_host
              FROM mentions m
              JOIN accounts a ON a.id = m.account_id
-             JOIN users u ON u.id = a.user_id
-             JOIN domains d ON d.id = a.domain_id
-             WHERE m.status_id = :s ORDER BY m.created_at',
+                                       WHERE m.status_id = :s ORDER BY m.created_at',
             ['s' => $statusId]
         ));
     }
@@ -294,12 +282,10 @@ final class StatusRepo
         }
 
         return $this->db->query(
-            "SELECT s.*, u.username, d.host AS domain_host
+            "SELECT s.*, a.username, a.host AS domain_host
              FROM statuses s
              JOIN accounts a ON a.id = s.account_id
-             JOIN users u ON u.id = a.user_id
-             JOIN domains d ON d.id = s.domain_id
-             WHERE s.deleted_at IS NULL AND u.disabled = false
+                                       WHERE s.deleted_at IS NULL AND a.disabled = false
                AND s.visibility = 'direct'
                AND (s.account_id = :me
                     OR EXISTS (SELECT 1 FROM mentions m WHERE m.status_id = s.id AND m.account_id = :me))
@@ -328,12 +314,10 @@ final class StatusRepo
         while ($frontier !== [] && count($descendants) < 100) {
             $in = implode(',', $frontier);
             $children = $this->db->query(
-                "SELECT s.*, u.username, d.host AS domain_host
+                "SELECT s.*, a.username, a.host AS domain_host
                  FROM statuses s
                  JOIN accounts a ON a.id = s.account_id
-                 JOIN users u ON u.id = a.user_id
-                 JOIN domains d ON d.id = s.domain_id
-                 WHERE s.in_reply_to_id IN ({$in}) AND s.deleted_at IS NULL AND u.disabled = false
+                                                   WHERE s.in_reply_to_id IN ({$in}) AND s.deleted_at IS NULL AND a.disabled = false
                  ORDER BY s.id"
             );
             $frontier = [];
