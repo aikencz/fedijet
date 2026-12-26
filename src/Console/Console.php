@@ -1,0 +1,268 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Fedijet\Console;
+
+use Fedijet\Container;
+
+final class Console
+{
+    public function __construct(private readonly Container $c)
+    {
+    }
+
+    /** @param array<int, string> $argv */
+    public function run(array $argv): int
+    {
+        try {
+            return $this->dispatch($argv);
+        } catch (\InvalidArgumentException $e) {
+            fwrite(STDERR, 'Error: ' . $e->getMessage() . "\n");
+
+            return 1;
+        }
+    }
+
+    /** @param array<int, string> $argv @return array<string, string> */
+    private function opts(array $argv): array
+    {
+        $opts = [];
+        foreach ($argv as $arg) {
+            if (preg_match('/^--([a-z_-]+)=(.*)$/D', $arg, $m)) {
+                $opts[$m[1]] = $m[2];
+            } elseif (str_starts_with($arg, '--')) {
+                $opts[substr($arg, 2)] = 'true';
+            }
+        }
+
+        return $opts;
+    }
+
+    /** @param array<int, string> $argv */
+    private function dispatch(array $argv): int
+    {
+        $cmd = $argv[1] ?? 'help';
+        $args = array_slice($argv, 2);
+        $opts = $this->opts($args);
+        $positional = array_values(array_filter($args, static fn (string $a): bool => !str_starts_with($a, '--')));
+
+        switch ($cmd) {
+            case 'migrate':
+                $applied = (new \Fedijet\Db\Migrator($this->c->db()))->migrate(__DIR__ . '/../../migrations');
+                echo $applied === [] ? "Nothing to migrate.\n" : 'Applied: ' . implode(', ', $applied) . "\n";
+
+                return 0;
+
+            case 'domain:add':
+                $host = $positional[0] ?? throw new \InvalidArgumentException('Usage: domain:add <host>');
+                $id = $this->c->domains()->add($host);
+                echo "Domain {$host} added (id {$id}).\n";
+
+                return 0;
+
+            case 'domain:list':
+                foreach ($this->c->domains()->all() as $d) {
+                    echo sprintf("%d\t%s\t%s\n", $d['id'], $d['host'], $d['disabled'] ? 'disabled' : 'active');
+                }
+
+                return 0;
+
+            case 'config:set':
+                $key = $positional[0] ?? throw new \InvalidArgumentException('Usage: config:set <key> <value> [--domain=<host>]');
+                $value = $positional[1] ?? throw new \InvalidArgumentException('Missing value.');
+                $domainId = $this->domainIdFromOpt($opts);
+                $decoded = json_decode($value, true);
+                $this->c->domains()->setSetting($domainId, $key, $decoded === null && strtolower($value) !== 'null' ? $value : $decoded);
+                echo ($domainId === null ? 'Global' : 'Domain') . " setting '{$key}' saved.\n";
+
+                return 0;
+
+            case 'config:get':
+                $key = $positional[0] ?? throw new \InvalidArgumentException('Usage: config:get <key> [--domain=<host>]');
+                $domainId = $this->domainIdFromOpt($opts);
+                $value = $this->c->domains()->getSetting($domainId, $key, '<unset>');
+                echo json_encode($value, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . "\n";
+
+                return 0;
+
+            case 'user:add':
+                $username = $positional[0] ?? throw new \InvalidArgumentException('Usage: user:add <username> --domain=<host> [--password=<pw>] [--email=<email>] [--role=<user|domain_admin|superadmin>]');
+                $host = $opts['domain'] ?? throw new \InvalidArgumentException('--domain=<host> is required.');
+                $domain = $this->c->domains()->findByHost($host) ?? throw new \InvalidArgumentException("Unknown domain '{$host}'.");
+                $password = $opts['password'] ?? $this->promptPassword();
+                $id = $this->c->users()->add($domain['id'], $username, $password, $opts['role'] ?? 'user', $opts['email'] ?? null);
+                echo "User {$username} created in {$host} (user id {$id}).\n";
+
+                return 0;
+
+            case 'user:list':
+                $domainId = null;
+                if (isset($opts['domain'])) {
+                    $domainId = $this->domainFromOptOrFail($opts['domain'])['id'];
+                }
+                foreach ($this->c->users()->all($domainId) as $u) {
+                    echo sprintf("%d\t%s\t%s\t%s\n", $u['id'], $u['username'], $u['role'], $u['disabled'] ? 'disabled' : 'active');
+                }
+
+                return 0;
+
+            case 'user:role':
+                $user = $this->userByIdOrName($positional, $opts);
+                $role = $positional[1] ?? throw new \InvalidArgumentException('Usage: user:role <username|id> <role>');
+                $this->c->users()->setRole($user['id'], $role);
+                echo "User {$user['username']} is now '{$role}'.\n";
+
+                return 0;
+
+            case 'user:passwd':
+                $user = $this->userByIdOrName($positional, $opts);
+                $password = $opts['password'] ?? $this->promptPassword();
+                $this->c->users()->setPassword($user['id'], $password);
+                echo "Password updated for {$user['username']}.\n";
+
+                return 0;
+
+            case 'user:disable':
+            case 'user:enable':
+                $user = $this->userByIdOrName($positional, $opts);
+                $this->c->users()->setDisabled($user['id'], $cmd === 'user:disable');
+                echo "{$user['username']} " . ($cmd === 'user:disable' ? 'disabled' : 'enabled') . ".\n";
+
+                return 0;
+
+            case 'token:revoke':
+                $token = $positional[0] ?? throw new \InvalidArgumentException('Usage: token:revoke <token>');
+                echo $this->c->tokenService()->revokeByHash($token) ? "Token revoked.\n" : "Unknown or already-revoked token.\n";
+
+                return 0;
+
+            case 'status:list-boosts':
+                foreach ($this->c->db()->query(
+                    'SELECT s.id AS wrapper_id, s.account_id AS booster_account_id,
+                            u.username AS booster, s.reblog_of_id AS original_id,
+                            s.created_at
+                     FROM statuses s
+                     JOIN accounts a ON a.id = s.account_id
+                     JOIN users u ON u.id = a.user_id
+                     WHERE s.deleted_at IS NULL AND s.reblog_of_id IS NOT NULL
+                     ORDER BY s.id'
+                ) as $row) {
+                    echo sprintf(
+                        "wrapper=%s booster=%s original=%s created=%s\n",
+                        $row['wrapper_id'],
+                        $row['booster'],
+                        $row['original_id'],
+                        $row['created_at']
+                    );
+                }
+
+                return 0;
+
+            case 'status:delete':
+                $id = (int) ($positional[0] ?? 0);
+                if ($id < 1) {
+                    throw new \InvalidArgumentException('Usage: status:delete <status-or-wrapper-id>');
+                }
+                $row = $this->c->statuses()->find($id);
+                if ($row === null) {
+                    echo "No active status with id {$id}.\n";
+
+                    return 1;
+                }
+                $this->c->statuses()->softDelete($id);
+                if ($row['reblog_of_id'] === null) {
+                    $this->c->statuses()->softDeleteWhere('reblog_of_id = :i', ['i' => $id]);
+                    echo "Status {$id} deleted (including its boosts).\n";
+                } else {
+                    echo "Boost wrapper {$id} (of status {$row['reblog_of_id']}) deleted.\n";
+                }
+
+                return 0;
+
+            case 'keys:generate':
+                foreach ($this->c->users()->all() as $user) {
+                    $row = $this->c->db()->queryOne('SELECT public_key FROM users WHERE id = :i', ['i' => $user['id']]);
+                    if ($row !== null && $row['public_key'] !== null) {
+                        continue;
+                    }
+                    [$publicKey, $privateKey] = \Fedijet\Fed\Keys::generate();
+                    $this->c->db()->execute(
+                        'UPDATE users SET public_key = :pk, private_key = :pr WHERE id = :i',
+                        ['pk' => $publicKey, 'pr' => $privateKey, 'i' => $user['id']]
+                    );
+                    echo "Generated keypair for {$user['username']}.\n";
+                }
+
+                return 0;
+
+            default:
+                echo <<<'TXT'
+Fedijet console
+
+Usage: php bin/console <command> [args]
+
+Commands:
+  migrate                       Apply database migrations
+  domain:add <host>             Register a domain served by this instance
+  domain:list                   List domains
+  config:set <key> <value> [--domain=<host>]   Store configuration in the DB
+  config:get <key> [--domain=<host>]           Read configuration from the DB
+  user:add <username> --domain=<host> [--password=<pw>] [--email=<e>] [--role=<role>]
+  user:list [--domain=<host>]
+  user:role <username|id> <user|domain_admin|superadmin>
+  user:passwd <username|id> [--password=<pw>]
+  user:disable <username|id>
+  user:enable <username|id>
+  token:revoke <token>
+  status:list-boosts
+  status:delete <status-or-wrapper-id>
+  keys:generate                   Generate missing ActivityPub keypairs for users
+
+TXT;
+
+                return $cmd === 'help' ? 0 : 2;
+        }
+    }
+
+    /** @param array<int, string> $positional @param array<string, string> $opts */
+    private function userByIdOrName(array $positional, array $opts): array
+    {
+        $ref = $positional[0] ?? throw new \InvalidArgumentException('Missing user reference.');
+        if (ctype_digit($ref)) {
+            return $this->c->users()->findById((int) $ref) ?? throw new \InvalidArgumentException("No user with id {$ref}.");
+        }
+        $host = $opts['domain'] ?? throw new \InvalidArgumentException('Use --domain=<host> to resolve a username.');
+        $domain = $this->c->domains()->findByHost($host) ?? throw new \InvalidArgumentException("Unknown domain '{$host}'.");
+
+        return $this->c->users()->findByUsername($domain['id'], $ref) ?? throw new \InvalidArgumentException("No user '{$ref}' in {$host}.");
+    }
+
+    /** @param array<string, string> $opts */
+    private function domainIdFromOpt(array $opts): ?int
+    {
+        if (!isset($opts['domain'])) {
+            return null;
+        }
+
+        return $this->domainFromOptOrFail($opts['domain'])['id'];
+    }
+
+    private function domainFromOptOrFail(string $host): array
+    {
+        return $this->c->domains()->findByHost($host) ?? throw new \InvalidArgumentException("Unknown domain '{$host}'.");
+    }
+
+    private function promptPassword(): string
+    {
+        echo 'Password: ';
+        $password = trim((string) fgets(STDIN));
+        echo 'Repeat: ';
+        $repeat = trim((string) fgets(STDIN));
+        if ($password === '' || $password !== $repeat) {
+            throw new \InvalidArgumentException('Passwords do not match.');
+        }
+
+        return $password;
+    }
+}

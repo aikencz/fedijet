@@ -1,0 +1,98 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Fedijet\Fed;
+
+use Fedijet\Container;
+
+/**
+ * Signed delivery of activities to remote inboxes.
+ */
+final class Deliver
+{
+    /**
+     * Sends a signed activity. Failures are swallowed (logged to stderr in dev)
+     * so a slow/unreachable peer never breaks the local request.
+     *
+     * @param array<string, mixed> $activity
+     */
+    public static function toInbox(Container $c, array $activity, array $senderUser, string $inboxUrl): bool
+    {
+        $privateKey = (string) ($senderUser['private_key'] ?? '');
+        if ($privateKey === '') {
+            return false;
+        }
+        $base = Actor::baseUrl($c, (int) $senderUser['domain_id']);
+        $keyId = $base . '/users/' . $senderUser['username'] . '#main-key';
+        $actorUri = $base . '/users/' . $senderUser['username'];
+
+        $body = (string) json_encode($activity, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+        $digest = Sign::digest($body);
+        $date = Sign::date();
+        $urlParts = parse_url($inboxUrl);
+        $host = (string) ($urlParts['host'] ?? '');
+        $path = ($urlParts['path'] ?? '/') . (isset($urlParts['query']) ? '?' . $urlParts['query'] : '');
+
+        $headers = [
+            'Host' => $host,
+            'Date' => $date,
+            'Digest' => $digest,
+            'Content-Type' => 'application/activity+json',
+            'Accept' => 'application/activity+json',
+            'User-Agent' => 'Fedijet/0.1 (+https://github.com/aikencz/fedijet)',
+            'Signature' => Sign::signatureHeader($privateKey, $keyId, 'POST', $path, $host, $digest, $date),
+        ];
+        $res = Http::send('POST', $inboxUrl, $headers, $body);
+        if ($res['status'] >= 300) {
+            error_log("Fedijet delivery to {$inboxUrl} failed: HTTP {$res['status']}");
+
+            return false;
+        }
+
+        return true;
+    }
+
+    /**
+     * Delivers an activity to every remote follower of a local account
+     * (shared inbox when available).
+     *
+     * @param array<string, mixed> $activity
+     */
+    public static function toFollowers(Container $c, array $activity, array $senderUser, int $senderAccountId): void
+    {
+        $followers = $c->db()->query(
+            'SELECT DISTINCT a.id, a.shared_inbox_url, a.inbox_url
+             FROM follows f
+             JOIN accounts a ON a.id = f.account_id
+             WHERE f.target_account_id = :t AND a.is_remote = true AND a.disabled = false
+               AND COALESCE(a.shared_inbox_url, a.inbox_url) <> \'\'',
+            ['t' => $senderAccountId]
+        );
+        foreach ($followers as $follower) {
+            $inbox = (string) ($follower['shared_inbox_url'] !== null && $follower['shared_inbox_url'] !== ''
+                ? $follower['shared_inbox_url']
+                : $follower['inbox_url']);
+            if ($inbox !== '') {
+                self::toInbox($c, $activity, $senderUser, $inbox);
+            }
+        }
+    }
+
+    /**
+     * Delivers to the shared inboxes of local followers (used for remote-owned
+     * objects we interact with, so our users see consistent state).
+     *
+     * @param array<string, mixed> $activity
+     */
+    public static function toActorInbox(Container $c, array $activity, array $senderUser, int $targetAccountId): bool
+    {
+        $target = $c->accounts()->find($targetAccountId);
+        if ($target === null || !(bool) $target['is_remote']) {
+            return true;
+        }
+        $inbox = (string) ($target['shared_inbox_url'] ?: $target['inbox_url']);
+
+        return $inbox === '' ? false : self::toInbox($c, $activity, $senderUser, $inbox);
+    }
+}

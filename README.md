@@ -10,13 +10,15 @@ Fedijet is a multi-domain communication server for the fediverse, written in PHP
 - **No public registration** – users are created by an administrator (via CLI)
 - **Roles**: `user`, `domain_admin`, `superadmin`
 - **Mastodon-compatible REST API (v1)** – works with Fedilab and other Mastodon clients
-- **Phase 1**: local-only messages (no federation yet); the architecture is prepared for
-  ActivityPub and other transports in later phases
+- **ActivityPub federation** – webfinger, actors, signed inbox delivery,
+  follow handshake, federated posts, boosts, likes and deletes
+- Phase 1 local-only behavior is now superseded by federation; transports stay
+  pluggable for additional protocols later
 
 ## Requirements
 
-- PHP 8.3 or newer with `pdo_pgsql`
-- PostgreSQL 17 or newer
+- PHP 8.3 or newer (tested on 8.4) with extensions `pdo_pgsql`, `mbstring`, `fileinfo`
+- PostgreSQL 17 or newer (tested on 17)
 
 ## Installation
 
@@ -37,6 +39,24 @@ All runtime configuration is stored in the `config` table in the database
 ## Web server
 
 Point the document root at `public/`. The `Host` header selects the active domain.
+See [docs/DEPLOY.md](docs/DEPLOY.md) for nginx/Apache configuration and client
+login troubleshooting.
+
+## Federation (ActivityPub)
+
+Each registered domain acts as a fediverse server. Endpoints:
+`/.well-known/webfinger`, `/.well-known/nodeinfo`, `/nodeinfo/2.0`,
+`/users/{name}` (actor), `/users/{name}/outbox`, `/users/{name}/inbox`,
+shared `/inbox`. Users get an RSA keypair automatically (or run
+`php bin/console keys:generate` for pre-existing users).
+
+Federation requires **HTTPS with a valid certificate** in production – remote
+servers fetch actors and verify HTTP signatures over public URLs. Client
+sign-in still goes through the Mastodon API.
+
+Settings: `http.base_url` (per domain) overrides the public base URL used in
+actor/instance URLs (useful behind proxies); `fed.host_map` (global, JSON)
+maps hosts to alternate base URLs – development only.
 
 ## CLI administration
 
