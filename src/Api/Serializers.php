@@ -132,6 +132,14 @@ final class Serializers
             if ($orig !== null) {
                 $status['reblog'] = $this->status($orig, $viewerAccountId);
             }
+            // Mirror the favourited state of the boosted original onto the
+            // wrapper's top level: some clients (Fedilab) apply the top-level
+            // flags to the displayed card, which would otherwise lose the
+            // viewer's favourite state on the original.
+            if ($status['reblog'] !== null) {
+                $status['favourited'] = $status['reblog']['favourited'];
+                $status['favourites_count'] = $status['reblog']['favourites_count'];
+            }
         }
 
         return $status;
