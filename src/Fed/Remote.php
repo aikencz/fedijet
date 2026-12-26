@@ -47,10 +47,14 @@ final class Remote
     public static function webfinger(Container $c, string $username, string $host): ?string
     {
         $base = Http::baseUrlForHost($c, $host);
-        $res = Http::send('GET', $base . '/.well-known/webfinger?resource=' . rawurlencode('acct:' . $username . '@' . $host), [
+        $url = $base . '/.well-known/webfinger?resource=' . rawurlencode('acct:' . $username . '@' . $host);
+        \Fedijet\Log\Log::debug('webfinger: fetching', ['url' => $url]);
+        $res = Http::send('GET', $url, [
             'Accept' => 'application/jrd+json, application/json',
         ]);
         if ($res['status'] !== 200) {
+            \Fedijet\Log\Log::warning('webfinger: failed', ['url' => $url, 'status' => $res['status']]);
+
             return null;
         }
         $jrd = json_decode($res['body'], true);
@@ -75,8 +79,11 @@ final class Remote
      */
     public static function fetchActor(Container $c, string $uri, ?string $host = null): ?array
     {
+        \Fedijet\Log\Log::debug('actor: fetching', ['uri' => $uri]);
         $res = Http::send('GET', $uri, ['Accept' => 'application/activity+json, application/ld+json']);
         if ($res['status'] !== 200) {
+            \Fedijet\Log\Log::warning('actor: fetch failed', ['uri' => $uri, 'status' => $res['status']]);
+
             return null;
         }
         $actor = json_decode($res['body'], true);
@@ -87,6 +94,8 @@ final class Remote
         $username = (string) ($actor['preferredUsername'] ?? '');
         $host = $host ?? (string) (parse_url($uri, PHP_URL_HOST) ?? '');
         if ($username === '' || $host === '') {
+            \Fedijet\Log\Log::warning('actor: missing username/host in actor document', ['uri' => $uri]);
+
             return null;
         }
         $host = strtolower($host);
@@ -125,6 +134,14 @@ final class Remote
             ]
         );
 
-        return $c->db()->queryOne('SELECT a.*, a.host AS domain_host FROM accounts a WHERE a.uri = :u', ['u' => $values['uri']]);
+        $row = $c->db()->queryOne('SELECT a.*, a.host AS domain_host FROM accounts a WHERE a.uri = :u', ['u' => $values['uri']]);
+        \Fedijet\Log\Log::info('actor: upserted remote account', [
+            'uri' => $values['uri'],
+            'username' => $values['username'],
+            'host' => $values['host'],
+            'account_id' => $row === null ? null : (int) $row['id'],
+        ]);
+
+        return $row;
     }
 }

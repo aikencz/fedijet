@@ -71,6 +71,8 @@ final class Sign
         $signature = $params['signature'] ?? '';
         $headerNames = $params['headers'] ?? 'date';
         if ($keyId === '' || $signature === '') {
+            \Fedijet\Log\Log::debug('sign: missing keyId or signature in header', ['params' => array_keys($params)]);
+
             return false;
         }
 
@@ -95,9 +97,19 @@ final class Sign
         }
         $public = $keyFor($keyId);
         if ($public === null || $public === '') {
+            \Fedijet\Log\Log::debug('sign: no public key for keyId', ['keyId' => $keyId]);
+
             return false;
         }
+        $ok = Keys::verify($public, implode("\n", $lines), $signature);
+        if (!$ok) {
+            \Fedijet\Log\Log::debug('sign: openssl verify failed', [
+                'keyId' => $keyId,
+                'signing_string' => implode(' | ', $lines),
+                'signed_headers' => $headerNames,
+            ]);
+        }
 
-        return Keys::verify($public, implode("\n", $lines), $signature);
+        return $ok;
     }
 }

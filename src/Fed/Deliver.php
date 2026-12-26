@@ -21,6 +21,8 @@ final class Deliver
     {
         $privateKey = (string) ($senderUser['private_key'] ?? '');
         if ($privateKey === '') {
+            \Fedijet\Log\Log::error('delivery: sender has no private key', ['sender' => $senderUser['username'] ?? null]);
+
             return false;
         }
         $base = Actor::baseUrl($c, (int) $senderUser['domain_id']);
@@ -43,12 +45,29 @@ final class Deliver
             'User-Agent' => 'Fedijet/0.1 (+https://github.com/aikencz/fedijet)',
             'Signature' => Sign::signatureHeader($privateKey, $keyId, 'POST', $path, $host, $digest, $date),
         ];
+        \Fedijet\Log\Log::debug('delivery: POST activity', [
+            'inbox' => $inboxUrl,
+            'type' => (string) ($activity['type'] ?? ''),
+            'id' => (string) ($activity['id'] ?? ''),
+            'sender' => $senderUser['username'] ?? null,
+        ]);
         $res = Http::send('POST', $inboxUrl, $headers, $body);
         if ($res['status'] >= 300) {
-            error_log("Fedijet delivery to {$inboxUrl} failed: HTTP {$res['status']}");
+            \Fedijet\Log\Log::warning('delivery: remote inbox rejected activity', [
+                'inbox' => $inboxUrl,
+                'http' => $res['status'],
+                'type' => (string) ($activity['type'] ?? ''),
+                'id' => (string) ($activity['id'] ?? ''),
+                'response' => mb_substr($res['body'], 0, 300),
+            ]);
 
             return false;
         }
+        \Fedijet\Log\Log::info('delivery: activity accepted', [
+            'inbox' => $inboxUrl,
+            'type' => (string) ($activity['type'] ?? ''),
+            'http' => $res['status'],
+        ]);
 
         return true;
     }

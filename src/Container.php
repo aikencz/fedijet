@@ -15,6 +15,7 @@ final class Container
 
     public function __construct(public readonly Config $config)
     {
+        \Fedijet\Log\Log::register($this);
     }
 
     public function db(): Db\Connection

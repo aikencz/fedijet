@@ -121,8 +121,21 @@ final class App
 
             return ($match['handler'])($ctx, $req, $match['params']);
         } catch (Api\ApiError $e) {
+            \Fedijet\Log\Log::info('api: error response', [
+                'method' => $req->method,
+                'path' => $req->path,
+                'status' => $e->status,
+                'error' => $e->getMessage(),
+            ]);
+
             return Response::json(['error' => $e->getMessage()], $e->status);
         } catch (\InvalidArgumentException $e) {
+            \Fedijet\Log\Log::info('api: invalid argument', [
+                'method' => $req->method,
+                'path' => $req->path,
+                'error' => $e->getMessage(),
+            ]);
+
             return Response::json(['error' => $e->getMessage()], 422);
         }
     }

@@ -20,16 +20,31 @@ final class Inbox
     {
         $activity = json_decode($body, true);
         if (!is_array($activity) || !isset($activity['type'])) {
+            \Fedijet\Log\Log::warning('inbox: invalid JSON body', ['target' => $targetUser['username'] ?? null, 'body_len' => strlen($body)]);
+
             return 400;
         }
+        \Fedijet\Log\Log::debug('inbox: received activity', [
+            'type' => (string) $activity['type'],
+            'id' => (string) ($activity['id'] ?? ''),
+            'actor' => (string) ($activity['actor'] ?? ''),
+            'target' => $targetUser['username'] ?? null,
+        ]);
 
         $signatureHeader = (string) ($requestHeaders['signature'] ?? '');
         $digestHeader = (string) ($requestHeaders['digest'] ?? '');
         $dateHeader = (string) ($requestHeaders['date'] ?? '');
         if ($signatureHeader === '') {
+            \Fedijet\Log\Log::warning('inbox: rejected - missing Signature header', ['activity' => (string) $activity['type']]);
+
             return 401;
         }
         if ($digestHeader !== Sign::digest($body)) {
+            \Fedijet\Log\Log::warning('inbox: rejected - Digest mismatch', [
+                'received' => $digestHeader,
+                'computed' => Sign::digest($body),
+            ]);
+
             return 400;
         }
 
@@ -57,8 +72,15 @@ final class Inbox
             }
         );
         if (!$ok) {
+            \Fedijet\Log\Log::warning('inbox: rejected - HTTP signature verification failed', [
+                'keyId' => $keyId,
+                'activity' => (string) $activity['type'],
+                'actor' => (string) ($activity['actor'] ?? ''),
+            ]);
+
             return 401;
         }
+        \Fedijet\Log\Log::debug('inbox: signature verified', ['keyId' => $keyId, 'actor' => (string) ($actorRow['uri'] ?? '')]);
 
         // Deduplicate by activity id.
         $activityId = (string) ($activity['id'] ?? '');
@@ -69,6 +91,8 @@ final class Inbox
             );
             $existing = $c->db()->queryOne('SELECT 1 FROM ap_activities WHERE uri = :u', ['u' => $activityId]);
             if ($existing === null) {
+                \Fedijet\Log\Log::debug('inbox: duplicate activity skipped', ['id' => $activityId]);
+
                 return 202; // race: another request processed it first
             }
         }
@@ -78,26 +102,24 @@ final class Inbox
             return 401;
         }
 
-        switch ((string) $activity['type']) {
-            case 'Follow':
-                return self::handleFollow($c, $activity, $actorRow, $targetUser);
-            case 'Accept':
-                return self::handleAccept($c, $activity);
-            case 'Reject':
-                return self::handleReject($c, $activity);
-            case 'Create':
-                return self::handleCreate($c, $activity, $actorRow);
-            case 'Delete':
-                return self::handleDelete($c, $activity, $actorRow);
-            case 'Like':
-                return self::handleLike($c, $activity, $actorRow, false);
-            case 'Announce':
-                return self::handleAnnounce($c, $activity, $actorRow, false);
-            case 'Undo':
-                return self::handleUndo($c, $activity, $actorRow);
-            default:
-                return 202; // ignored but acknowledged
-        }
+        $type = (string) $activity['type'];
+        $result = match ($type) {
+            'Follow' => self::handleFollow($c, $activity, $actorRow, $targetUser),
+            'Accept' => self::handleAccept($c, $activity),
+            'Reject' => self::handleReject($c, $activity),
+            'Create' => self::handleCreate($c, $activity, $actorRow),
+            'Delete' => self::handleDelete($c, $activity, $actorRow),
+            'Like' => self::handleLike($c, $activity, $actorRow, false),
+            'Announce' => self::handleAnnounce($c, $activity, $actorRow, false),
+            'Undo' => self::handleUndo($c, $activity, $actorRow),
+            default => 202, // ignored but acknowledged
+        };
+        \Fedijet\Log\Log::info("inbox: {$type} processed", [
+            'actor' => (string) ($actorRow['uri'] ?? ''),
+            'result' => $result,
+        ]);
+
+        return $result;
     }
 
     /** @param array<string, mixed> $activity @param array<string, mixed> $actorRow @param array<string, mixed>|null $targetUser */
@@ -106,6 +128,8 @@ final class Inbox
         $objectUri = is_array($activity['object']) ? (string) ($activity['object']['id'] ?? '') : (string) $activity['object'];
         $local = self::localAccountByActorUri($c, $objectUri);
         if ($local === null || $targetUser !== null && (int) $local['user_id'] !== (int) $targetUser['id']) {
+            \Fedijet\Log\Log::warning('inbox: Follow for unknown/mismatched target', ['object' => $objectUri, 'target' => $targetUser['username'] ?? null]);
+
             return 404;
         }
 
@@ -167,9 +191,13 @@ final class Inbox
         }
         $uri = (string) ($note['id'] ?? '');
         if ($uri === '') {
+            \Fedijet\Log\Log::warning('inbox: Create without note id', ['actor' => (string) $actorRow['uri']]);
+
             return 400;
         }
         if ($c->db()->queryOne('SELECT 1 FROM statuses WHERE uri = :u', ['u' => $uri]) !== null) {
+            \Fedijet\Log\Log::debug('inbox: Create already ingested', ['uri' => $uri]);
+
             return 202;
         }
 
@@ -187,6 +215,12 @@ final class Inbox
         $recipients = array_merge(is_array($to) ? $to : [$to], is_array($cc) ? $cc : [$cc]);
         $visibility = in_array('https://www.w3.org/ns/activitystreams#Public', $recipients, true) ? 'public' : 'unlisted';
 
+        \Fedijet\Log\Log::info('inbox: ingesting federated status', [
+            'uri' => $uri,
+            'actor' => (string) $actorRow['uri'],
+            'visibility' => $visibility,
+            'in_reply_to' => $inReplyTo,
+        ]);
         $statusId = $c->statuses()->create(
             null,
             (int) $actorRow['id'],

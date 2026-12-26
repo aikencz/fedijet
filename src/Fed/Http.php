@@ -34,7 +34,17 @@ final class Http
         $res = curl_exec($ch);
         $status = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
         $contentType = (string) curl_getinfo($ch, CURLINFO_CONTENT_TYPE);
+        $curlError = curl_error($ch);
         curl_close($ch);
+        if ($res === false || ($status === 0 && $curlError !== '')) {
+            \Fedijet\Log\Log::warning('http: request failed', [
+                'method' => $method,
+                'url' => $url,
+                'curl_error' => $curlError,
+            ]);
+        } else {
+            \Fedijet\Log\Log::debug('http: request', ['method' => $method, 'url' => $url, 'status' => $status]);
+        }
 
         return ['status' => $status, 'body' => is_string($res) ? $res : '', 'contentType' => $contentType];
     }

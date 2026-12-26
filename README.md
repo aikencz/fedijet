@@ -58,6 +58,22 @@ Settings: `http.base_url` (per domain) overrides the public base URL used in
 actor/instance URLs (useful behind proxies); `fed.host_map` (global, JSON)
 maps hosts to alternate base URLs – development only.
 
+## Logging
+
+Global settings `log.level` (`error` | `warning` | `info` | `debug`,
+default `error`) and `log.path` (default: system temp dir) control file
+logging. Federation logs every inbox activity (reception, signature
+verification, processing result), webfinger/actor fetches, delivery
+attempts with remote HTTP responses, and API error responses.
+
+```bash
+php bin/console config:set log.level '"debug"'
+php bin/console config:set log.path '"/var/log/fedijet.log"'
+```
+
+The log directory must be writable by the PHP-FPM user. Log writes never
+break request handling.
+
 ## CLI administration
 
 ```bash

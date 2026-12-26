@@ -323,6 +323,11 @@ final class V1
         if ($follow && (bool) $target['is_remote']) {
             // Remote follow: pending until their Accept arrives.
             $apId = $actorUri . '/follows/' . bin2hex(random_bytes(8));
+            \Fedijet\Log\Log::info('follow: sending remote Follow', [
+                'actor' => $actorUri,
+                'target' => $targetUri,
+                'ap_id' => $apId,
+            ]);
             $x->c->accounts()->follow($accountId, (int) $target['id']);
             $x->c->db()->execute(
                 'UPDATE follows SET pending = true, ap_id = :a WHERE account_id = :f AND target_account_id = :t',
@@ -404,6 +409,16 @@ final class V1
             $x->c->media()->attach((int) $mid, $accountId, $statusId);
         }
         $row = $x->c->statuses()->find($statusId) ?? throw new ApiError(500, 'Could not create status.');
+        \Fedijet\Log\Log::debug('status: created', [
+            'id' => $statusId,
+            'author' => $x->account['username'],
+            'visibility' => $visibility,
+            'has_remote_followers' => $x->c->db()->queryOne(
+                'SELECT 1 FROM follows f JOIN accounts a ON a.id = f.account_id
+                 WHERE f.target_account_id = :t AND a.is_remote = true LIMIT 1',
+                ['t' => $accountId]
+            ) !== null,
+        ]);
         // Canonical AP URI for local statuses so remote interactions can map back.
         $cUri = \Fedijet\Fed\Actor::baseUrl($x->c, (int) $x->account['domain_id'])
             . '/users/' . $x->account['username'] . '/statuses/' . $statusId;
