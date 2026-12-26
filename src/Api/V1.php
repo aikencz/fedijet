@@ -334,7 +334,7 @@ final class V1
         $inReplyTo = null;
         $replyToId = $q->str('in_reply_to_id');
         if ($replyToId !== '') {
-            $parent = $x->c->statuses()->find((int) $replyToId) ?? throw new ApiError(404, 'Record not found.');
+            $parent = self::resolveOriginal($x, (int) $replyToId);
             $inReplyTo = (int) $parent['id'];
         }
         $statusId = $x->c->statuses()->create(
@@ -394,13 +394,30 @@ final class V1
         ]);
     }
 
+    /**
+     * Clients sometimes address actions by the boost wrapper's id instead of
+     * the boosted original's id. Resolve wrappers to their original so
+     * favourite/reblog/reply act on the real status; returns the original row.
+     * @return array<string, mixed>
+     */
+    private static function resolveOriginal(Ctx $x, int $id): array
+    {
+        $row = $x->c->statuses()->find($id) ?? throw new ApiError(404, 'Record not found.');
+        if ($row['reblog_of_id'] !== null) {
+            $row = $x->c->statuses()->find((int) $row['reblog_of_id']) ?? throw new ApiError(404, 'Record not found.');
+        }
+
+        return $row;
+    }
+
     private static function favourite(Ctx $x, int $id, bool $favourite = true): Response
     {
         $accountId = $x->requireAccountId();
-        $row = $x->c->statuses()->find($id) ?? throw new ApiError(404, 'Record not found.');
+        $row = self::resolveOriginal($x, $id);
+        $originalId = (int) $row['id'];
         $favourite
-            ? $x->c->statuses()->favourite($accountId, $id)
-            : $x->c->statuses()->unfavourite($accountId, $id);
+            ? $x->c->statuses()->favourite($accountId, $originalId)
+            : $x->c->statuses()->unfavourite($accountId, $originalId);
 
         return Response::json($x->c->serializers()->status($row, $accountId));
     }
@@ -408,11 +425,12 @@ final class V1
     private static function reblog(Ctx $x, int $id, bool $reblog = true): Response
     {
         $accountId = $x->requireAccountId();
-        $row = $x->c->statuses()->find($id) ?? throw new ApiError(404, 'Record not found.');
+        $row = self::resolveOriginal($x, $id);
+        $originalId = (int) $row['id'];
         if ($reblog) {
             $existing = $x->c->db()->queryOne(
                 'SELECT id FROM statuses WHERE account_id = :a AND reblog_of_id = :r AND deleted_at IS NULL',
-                ['a' => $accountId, 'r' => $id]
+                ['a' => $accountId, 'r' => $originalId]
             );
             if ($existing === null) {
                 $x->c->statuses()->create(
@@ -422,11 +440,11 @@ final class V1
                     $row['visibility'] === 'public' ? 'public' : 'unlisted',
                     null,
                     null,
-                    reblogOf: $id,
+                    reblogOf: $originalId,
                 );
                 $existing = $x->c->db()->queryOne(
                     'SELECT id FROM statuses WHERE account_id = :a AND reblog_of_id = :r AND deleted_at IS NULL',
-                    ['a' => $accountId, 'r' => $id]
+                    ['a' => $accountId, 'r' => $originalId]
                 );
             }
             // Mastodon returns the wrapper status with the original nested
@@ -444,7 +462,7 @@ final class V1
 
         $x->c->db()->execute(
             'UPDATE statuses SET deleted_at = now() WHERE account_id = :a AND reblog_of_id = :r AND deleted_at IS NULL',
-            ['a' => $accountId, 'r' => $id]
+            ['a' => $accountId, 'r' => $originalId]
         );
         $json = $x->c->serializers()->status($row, $accountId);
         $json['reblogged'] = false;
