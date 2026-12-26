@@ -72,6 +72,8 @@ final class V1
         $empty = fn (): Response => Response::json([]);
         $r->get('/api/v1/notifications', $empty);
         $r->get('/api/v1/conversations', fn (Ctx $x, Request $q): Response => self::conversations($x, $q));
+        $r->post('/api/v1/conversations/{id}/read', fn (Ctx $x, Request $q, array $p): Response => self::conversationRead($x, (string) $p['id']));
+        $r->delete('/api/v1/conversations/{id}', fn (Ctx $x, Request $q, array $p): Response => self::conversationDelete($x, (string) $p['id']));
         $r->get('/api/v1/lists', $empty);
         $r->get('/api/v1/bookmarks', $empty);
         $r->get('/api/v1/announcements', $empty);
@@ -551,32 +553,84 @@ final class V1
         $rows = $x->c->statuses()->directTimeline(
             $accountId,
             $q->str('max_id') ?: null,
-            (int) $q->str('limit', '20')
+            max((int) $q->str('limit', '20'), 20)
         );
+        $hidden = array_fill_keys($x->c->statuses()->hiddenConversationKeys($accountId), true);
+        $out = [];
+        foreach ($rows as $row) {
+            $key = implode(',', self::conversationOthers($x, $row, $accountId));
+            if (isset($hidden[$key])) {
+                continue;
+            }
+            $out[] = $x->c->serializers()->status($row, $accountId);
+            if (count($out) >= min(max((int) $q->str('limit', '20'), 1), 40)) {
+                break;
+            }
+        }
 
-        return Response::json(array_map(fn (array $r): array => $x->c->serializers()->status($r, $accountId), $rows));
+        return Response::json($out);
+    }
+
+    private static function conversationDelete(Ctx $x, string $id): Response
+    {
+        $accountId = $x->requireAccountId();
+        $deleted = false;
+        foreach ($x->c->statuses()->directTimeline($accountId, null, 200) as $row) {
+            $key = implode(',', self::conversationOthers($x, $row, $accountId));
+            if ((string) crc32($key) === $id) {
+                $x->c->statuses()->hideConversation($accountId, $key);
+                $deleted = true;
+            }
+        }
+
+        return Response::json([], $deleted ? 200 : 404);
+    }
+
+    private static function conversationRead(Ctx $x, string $id): Response
+    {
+        $accountId = $x->requireAccountId();
+        foreach ($x->c->statuses()->directTimeline($accountId, null, 200) as $row) {
+            $key = implode(',', self::conversationOthers($x, $row, $accountId));
+            if ((string) crc32($key) === $id) {
+                return Response::json(['id' => $id, 'unread' => false]);
+            }
+        }
+
+        return Response::json(['id' => $id, 'unread' => false]);
+    }
+
+    /** Conversation key: sorted ids of the other participants (viewer relative). @return array<int, int> */
+    private static function conversationOthers(Ctx $x, array $row, int $accountId): array
+    {
+        $others = [];
+        if ((int) $row['account_id'] !== $accountId) {
+            $others[] = (int) $row['account_id'];
+        }
+        foreach ($x->c->statuses()->mentionsFor((int) $row['id']) as $mention) {
+            if ($mention['account_id'] !== $accountId) {
+                $others[] = $mention['account_id'];
+            }
+        }
+        $others = array_values(array_unique($others));
+        sort($others);
+
+        return $others;
     }
 
     private static function conversations(Ctx $x, Request $q): Response
     {
         $accountId = $x->requireAccountId();
         $rows = $x->c->statuses()->directTimeline($accountId, null, 60);
+        $hidden = array_fill_keys($x->c->statuses()->hiddenConversationKeys($accountId), true);
 
         // Group DMs into conversations by the set of other participants.
         $groups = [];
         foreach ($rows as $row) {
-            $others = [];
-            if ((int) $row['account_id'] !== $accountId) {
-                $others[] = (int) $row['account_id'];
-            }
-            foreach ($x->c->statuses()->mentionsFor((int) $row['id']) as $mention) {
-                if ($mention['account_id'] !== $accountId) {
-                    $others[] = $mention['account_id'];
-                }
-            }
-            $others = array_values(array_unique($others));
-            sort($others);
+            $others = self::conversationOthers($x, $row, $accountId);
             $key = implode(',', $others);
+            if (isset($hidden[$key])) {
+                continue;
+            }
             $groups[$key]['last_id'] = max((int) $row['id'], $groups[$key]['last_id'] ?? 0);
             foreach ($others as $other) {
                 $groups[$key]['accounts'][$other] = true;

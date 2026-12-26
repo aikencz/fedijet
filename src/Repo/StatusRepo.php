@@ -258,6 +258,23 @@ final class StatusRepo
         ));
     }
 
+    /** @return array<int, string> hidden conversation keys for the viewer */
+    public function hiddenConversationKeys(int $accountId): array
+    {
+        return array_map(
+            static fn (array $r): string => (string) $r['conv_key'],
+            $this->db->query('SELECT conv_key FROM conversation_hides WHERE account_id = :a', ['a' => $accountId])
+        );
+    }
+
+    public function hideConversation(int $accountId, string $convKey): void
+    {
+        $this->db->execute(
+            'INSERT INTO conversation_hides (account_id, conv_key) VALUES (:a, :k) ON CONFLICT DO NOTHING',
+            ['a' => $accountId, 'k' => $convKey]
+        );
+    }
+
     public function mentionsAccount(int $statusId, int $accountId): bool
     {
         return $this->db->queryOne(
