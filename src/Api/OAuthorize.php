@@ -68,11 +68,13 @@ final class OAuthorize
         $domain = htmlspecialchars($x->domain['host']);
 
         return self::page('Authorize', "<h1>{$domain}</h1><p>Sign in to authorize the application.</p>"
+            . '<form method="post" action="/oauth/authorize">'
             . $hidden
             . '<input name="username" placeholder="Username" autocomplete="username" required autofocus>'
             . '<input name="password" type="password" placeholder="Password" autocomplete="current-password" required>'
             . $err
-            . '<button type="submit">Sign in</button>');
+            . '<button type="submit">Sign in</button>'
+            . '</form>');
     }
 
     private static function submit(Ctx $x, Request $q): Response
