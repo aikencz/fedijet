@@ -33,6 +33,7 @@ final class Serializers
         /** @var array<int, array<string, mixed>> $followers */
         $followers = $this->accounts->followersOf($id);
         $following = $this->accounts->followingOf($id);
+        $fields = $this->fields($accountRow);
 
         return [
             'id' => (string) $id,
@@ -55,7 +56,7 @@ final class Serializers
             'following_count' => count($following),
             'statuses_count' => count($this->statuses->byAccount($id, null, 200)),
             'last_status_at' => null,
-            'fields' => $accountRow['fields'] ?? [],
+            'fields' => $fields,
             'emojis' => [],
             'following' => $this->accounts->follows($viewerAccountId, $id),
         ];
@@ -64,16 +65,18 @@ final class Serializers
     /** @param array<string, mixed> $userRow @param array<string, mixed> $accountRow */
     public function credentialAccount(array $userRow, array $accountRow, int $viewerAccountId): array
     {
+        $fields = $this->fields($accountRow);
+
         return $this->account($accountRow, $viewerAccountId, (string) $accountRow['domain_host']) + [
             'source' => [
                 'privacy' => 'public',
                 'sensitive' => false,
                 'language' => '',
                 'note' => (string) $accountRow['note'],
-                'fields' => $accountRow['fields'] ?? [],
+                'fields' => $fields,
                 'follow_requests_count' => 0,
             ],
-            'role' => ['id' => (string) $userRow['id'], 'name' => (string) $userRow['role'], 'color' => ''],
+            'role' => $this->role((string) $userRow['role'], (int) $userRow['id']),
         ];
     }
 
@@ -177,6 +180,42 @@ final class Serializers
             'domain_blocking' => false,
             'endorsed' => false,
             'note' => '',
+        ];
+    }
+
+    /**
+     * PostgreSQL jsonb arrives as a JSON string; clients expect an array of
+     * {name, value, verified_at} objects. jsonb string "[]" would otherwise be
+     * emitted as "\"[]\"" and break strict client parsers (Fedilab/GSON).
+     * @param array<string, mixed> $accountRow
+     * @return array<int, array<string, mixed>>
+     */
+    private function fields(array $accountRow): array
+    {
+        $raw = $accountRow['fields'] ?? '[]';
+        $decoded = is_string($raw) ? json_decode($raw, true) : $decoded = $raw;
+        if (!is_array($decoded)) {
+            return [];
+        }
+
+        return array_map(static function (array $f): array {
+            return [
+                'name' => (string) ($f['name'] ?? ''),
+                'value' => (string) ($f['value'] ?? ''),
+                'verified_at' => $f['verified_at'] ?? null,
+            ];
+        }, $decoded);
+    }
+
+    /** @return array<string, mixed> */
+    private function role(string $role, int $userId): array
+    {
+        return [
+            'id' => $userId,
+            'name' => $role,
+            'color' => '',
+            'permissions' => $role === 'user' ? '0' : '1048575',
+            'highlighted' => $role !== 'user',
         ];
     }
 
