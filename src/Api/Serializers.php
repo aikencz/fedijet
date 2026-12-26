@@ -39,6 +39,18 @@ final class Serializers
         $url = $isRemote
             ? (string) ($accountRow['url'] ?? $accountRow['uri'] ?? "https://{$host}/@{$username}")
             : "{$baseUrl}/@{$username}";
+        $defaultHost = $isRemote ? ($viewerDomainHost ?: $host) : null;
+        $defaultBase = \Fedijet\Fed\Actor::staticBaseUrl($this->domains, $isRemote ? null : (int) ($accountRow['domain_id'] ?? 0), $defaultHost);
+        $defaultAvatar = $defaultBase . '/media/default_avatar.png';
+        $defaultHeader = $defaultBase . '/media/default_header.png';
+        $avatar = (string) ($accountRow['avatar_url'] ?? '');
+        if ($avatar === '') {
+            $avatar = $defaultAvatar;
+        }
+        $header = (string) ($accountRow['header_url'] ?? '');
+        if ($header === '') {
+            $header = $defaultHeader;
+        }
 
         return [
             'id' => (string) $id,
@@ -53,10 +65,10 @@ final class Serializers
             'note' => (string) $accountRow['note'],
             'url' => $url,
             'uri' => $isRemote ? (string) ($accountRow['uri'] ?? $url) : "{$baseUrl}/users/{$username}",
-            'avatar' => "{$url}/avatar.png",
-            'avatar_static' => "{$url}/avatar.png",
-            'header' => $isRemote ? ($accountRow['url'] ?? '') . '/header.png' : "{$baseUrl}/media/default_header",
-            'header_static' => $isRemote ? ($accountRow['url'] ?? '') . '/header.png' : "{$baseUrl}/media/default_header",
+            'avatar' => $avatar,
+            'avatar_static' => $avatar,
+            'header' => $header,
+            'header_static' => $header,
             'followers_count' => count($followers),
             'following_count' => count($following),
             'statuses_count' => count($this->statuses->byAccount($id, $viewerAccountId, null, 200)),

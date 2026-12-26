@@ -11,6 +11,27 @@ use Fedijet\Container;
  */
 final class Actor
 {
+    /**
+     * Base URL resolved from a DomainRepo (for code paths that only hold the
+     * repo, not the full container). Prefers a domain id when given.
+     */
+    public static function staticBaseUrl(\Fedijet\Repo\DomainRepo $domains, ?int $domainId, ?string $host = null): string
+    {
+        $domain = $domainId !== null ? $domains->find($domainId) : null;
+        if ($domain === null && $host !== null) {
+            $domain = $domains->findByHost($host);
+        }
+        if ($domain !== null) {
+            $base = $domains->getSetting($domain['id'], 'http.base_url');
+            if (is_string($base) && $base !== '') {
+                return rtrim($base, '/');
+            }
+            $host = (string) $domain['host'];
+        }
+
+        return 'https://' . (string) ($host ?? '');
+    }
+
     /** Base URL for a local domain: per-domain "http.base_url" setting or https://host. */
     public static function baseUrl(Container $c, int $domainId): string
     {

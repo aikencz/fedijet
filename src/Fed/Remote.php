@@ -100,6 +100,10 @@ final class Remote
         }
         $host = strtolower($host);
 
+        $icon = $actor['icon'] ?? null;
+        $iconUrl = is_array($icon) ? (string) ($icon['url'] ?? '') : '';
+        $image = $actor['image'] ?? null;
+        $imageUrl = is_array($image) ? (string) ($image['url'] ?? '') : '';
         $values = [
             'username' => $username,
             'host' => $host,
@@ -110,16 +114,20 @@ final class Remote
             'inbox_url' => (string) ($actor['inbox'] ?? ''),
             'shared_inbox_url' => (string) ($actor['endpoints']['sharedInbox'] ?? ''),
             'public_key' => (string) ($actor['publicKey']['publicKeyPem'] ?? ''),
+            'avatar_url' => $iconUrl,
+            'header_url' => $imageUrl,
         ];
 
         $c->db()->execute(
             'INSERT INTO accounts (username, host, display_name, note, is_remote, uri, url,
-                                   inbox_url, shared_inbox_url, public_key, actor_fetched_at)
-             VALUES (:username, :host, :display_name, :note, true, :uri, :url, :inbox, :shared, :pk, now())
+                                   inbox_url, shared_inbox_url, public_key, avatar_url, header_url, actor_fetched_at)
+             VALUES (:username, :host, :display_name, :note, true, :uri, :url, :inbox, :shared, :pk, :avatar, :header, now())
              ON CONFLICT (uri) DO UPDATE SET
                 display_name = excluded.display_name, note = excluded.note,
                 url = excluded.url, inbox_url = excluded.inbox_url,
                 shared_inbox_url = excluded.shared_inbox_url, public_key = excluded.public_key,
+                avatar_url = COALESCE(NULLIF(excluded.avatar_url, \'\'), accounts.avatar_url),
+                header_url = COALESCE(NULLIF(excluded.header_url, \'\'), accounts.header_url),
                 actor_fetched_at = now()',
             [
                 'username' => $values['username'],
@@ -131,6 +139,8 @@ final class Remote
                 'inbox' => $values['inbox_url'],
                 'shared' => $values['shared_inbox_url'],
                 'pk' => $values['public_key'],
+                'avatar' => $values['avatar_url'],
+                'header' => $values['header_url'],
             ]
         );
 
