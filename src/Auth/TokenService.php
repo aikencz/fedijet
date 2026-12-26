@@ -60,6 +60,45 @@ final class TokenService
         ) > 0;
     }
 
+    /** Issues a one-time authorization code (browser flow). Raw code returned once. */
+    public function issueCode(int $appId, int $userId, string $redirectUri, string $scopes): string
+    {
+        $raw = bin2hex(random_bytes(32));
+        $this->db->execute(
+            "INSERT INTO oauth_codes (code_hash, app_id, user_id, redirect_uri, scopes, expires_at)
+             VALUES (:h, :a, :u, :r, :s, now() + interval '10 minutes')",
+            ['h' => $this->hash($raw), 'a' => $appId, 'u' => $userId, 'r' => $redirectUri, 's' => $scopes]
+        );
+
+        return $raw;
+    }
+
+    /**
+     * Consumes a one-time authorization code.
+     * @return array{user_id: int, app_id: int, scopes: string}|null
+     */
+    public function consumeCode(string $rawCode, int $appId, string $redirectUri): ?array
+    {
+        return $this->db->transaction(function () use ($rawCode, $appId, $redirectUri): ?array {
+            $row = $this->db->queryOne(
+                'SELECT id, user_id, app_id, scopes, expires_at, used
+                 FROM oauth_codes
+                 WHERE code_hash = :h AND app_id = :a AND redirect_uri = :r',
+                ['h' => $this->hash($rawCode), 'a' => $appId, 'r' => $redirectUri]
+            );
+            if ($row === null || $row['used'] || strtotime((string) $row['expires_at']) < time()) {
+                return null;
+            }
+            $this->db->execute('UPDATE oauth_codes SET used = true WHERE id = :i', ['i' => (int) $row['id']]);
+
+            return [
+                'user_id' => (int) $row['user_id'],
+                'app_id' => (int) $row['app_id'],
+                'scopes' => (string) $row['scopes'],
+            ];
+        });
+    }
+
     /** Verifies a user's password; uses constant-time comparison. */
     public function checkPassword(string $password, ?string $hash): bool
     {

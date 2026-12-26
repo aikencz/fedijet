@@ -25,6 +25,7 @@ final class V1
         $r->post('/api/v1/apps', fn (Ctx $x, Request $q): Response => self::registerApp($c, $q), auth: false);
         $r->post('/oauth/token', fn (Ctx $x, Request $q): Response => self::oauthToken($x, $q), auth: false);
         $r->post('/oauth/revoke', fn (Ctx $x, Request $q): Response => self::oauthRevoke($x, $q), auth: false);
+        OAuthorize::routes($r);
         $r->get('/media/{id}', fn (Ctx $x, Request $q, array $p): Response => self::mediaBinary($x, $p), auth: false);
 
         // Accounts
@@ -151,13 +152,34 @@ final class V1
     private static function oauthToken(Ctx $x, Request $q): Response
     {
         $grant = $q->str('grant_type');
-        if ($grant !== 'password' && $grant !== 'client_credentials') {
+        if ($grant !== 'password' && $grant !== 'client_credentials' && $grant !== 'authorization_code') {
             throw new ApiError(400, 'unsupported_grant_type');
         }
         if ($grant === 'client_credentials') {
             $token = $x->c->tokenService()->issue(0, null);
 
             return Response::json(['access_token' => $token, 'token_type' => 'Bearer', 'scope' => 'read', 'created_at' => time()]);
+        }
+
+        if ($grant === 'authorization_code') {
+            $clientId = (int) $q->str('client_id');
+            $code = $q->str('code');
+            $redirectUri = $q->str('redirect_uri');
+            if ($clientId < 1 || $code === '' || $redirectUri === '') {
+                throw new ApiError(400, 'invalid_request: client_id, code and redirect_uri are required');
+            }
+            $data = $x->c->tokenService()->consumeCode($code, $clientId, $redirectUri);
+            if ($data === null) {
+                throw new ApiError(400, 'invalid_grant: authorization code is invalid, expired or already used');
+            }
+            $token = $x->c->tokenService()->issue($data['user_id'], $data['app_id'], $data['scopes']);
+
+            return Response::json([
+                'access_token' => $token,
+                'token_type' => 'Bearer',
+                'scope' => $data['scopes'],
+                'created_at' => time(),
+            ]);
         }
 
         $username = trim($q->str('username'));
