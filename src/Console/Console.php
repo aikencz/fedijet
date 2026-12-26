@@ -137,6 +137,49 @@ final class Console
 
                 return 0;
 
+            case 'status:list-boosts':
+                foreach ($this->c->db()->query(
+                    'SELECT s.id AS wrapper_id, s.account_id AS booster_account_id,
+                            u.username AS booster, s.reblog_of_id AS original_id,
+                            s.created_at
+                     FROM statuses s
+                     JOIN accounts a ON a.id = s.account_id
+                     JOIN users u ON u.id = a.user_id
+                     WHERE s.deleted_at IS NULL AND s.reblog_of_id IS NOT NULL
+                     ORDER BY s.id'
+                ) as $row) {
+                    echo sprintf(
+                        "wrapper=%s booster=%s original=%s created=%s\n",
+                        $row['wrapper_id'],
+                        $row['booster'],
+                        $row['original_id'],
+                        $row['created_at']
+                    );
+                }
+
+                return 0;
+
+            case 'status:delete':
+                $id = (int) ($positional[0] ?? 0);
+                if ($id < 1) {
+                    throw new \InvalidArgumentException('Usage: status:delete <status-or-wrapper-id>');
+                }
+                $row = $this->c->statuses()->find($id);
+                if ($row === null) {
+                    echo "No active status with id {$id}.\n";
+
+                    return 1;
+                }
+                $this->c->statuses()->softDelete($id);
+                if ($row['reblog_of_id'] === null) {
+                    $this->c->statuses()->softDeleteWhere('reblog_of_id = :i', ['i' => $id]);
+                    echo "Status {$id} deleted (including its boosts).\n";
+                } else {
+                    echo "Boost wrapper {$id} (of status {$row['reblog_of_id']}) deleted.\n";
+                }
+
+                return 0;
+
             default:
                 echo <<<'TXT'
 Fedijet console
@@ -156,6 +199,8 @@ Commands:
   user:disable <username|id>
   user:enable <username|id>
   token:revoke <token>
+  status:list-boosts
+  status:delete <status-or-wrapper-id>
 
 TXT;
 
