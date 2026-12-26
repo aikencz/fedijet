@@ -25,8 +25,8 @@ final class Serializers
     /** @param array<string, mixed> $accountRow */
     public function account(array $accountRow, int $viewerAccountId, ?string $viewerDomainHost = null): array
     {
-        $host = (string) $accountRow['domain_host'];
-        $username = (string) $accountRow['username'];
+        $host = (string) ($accountRow['domain_host'] ?? $accountRow['host'] ?? '');
+        $username = (string) ($accountRow['username'] ?? '');
         $id = (int) $accountRow['id'];
         $isRemote = (bool) ($accountRow['is_remote'] ?? false);
         $sameDomain = $viewerDomainHost === null || $viewerDomainHost === $host;
@@ -82,7 +82,7 @@ final class Serializers
     {
         $fields = $this->fields($accountRow);
 
-        return $this->account($accountRow, $viewerAccountId, (string) $accountRow['domain_host']) + [
+        return $this->account($accountRow, $viewerAccountId, (string) ($accountRow['domain_host'] ?? $accountRow['host'] ?? '')) + [
             'source' => [
                 'privacy' => 'public',
                 'sensitive' => false,
@@ -108,7 +108,7 @@ final class Serializers
 
         $isRemote = $account !== null && (bool) ($account['is_remote'] ?? false);
         $statusUri = (string) ($statusRow['uri'] ?? '')
-            ?: sprintf('https://%s/users/%s/statuses/%d', $statusRow['domain_host'], $statusRow['username'], $id);
+            ?: sprintf('https://%s/users/%s/statuses/%d', (string) ($statusRow['domain_host'] ?? $statusRow['host'] ?? ''), (string) $statusRow['username'], $id);
         $content = (bool) ($statusRow['content_is_html'] ?? false)
             ? (string) $statusRow['content']
             : $this->htmlContent((string) $statusRow['content']);
@@ -134,10 +134,10 @@ final class Serializers
             'content' => $content,
             'filtered' => [],
             'reblog' => null,
-            'account' => $account === null ? null : $this->account($account, $viewerAccountId, (string) $statusRow['domain_host']),
+            'account' => $account === null ? null : $this->account($account, $viewerAccountId, (string) ($statusRow['domain_host'] ?? $account['domain_host'] ?? $account['host'] ?? '')),
             'media_attachments' => array_map(fn (array $m): array => $this->mediaAttachment($m), $mediaRows),
             'mentions' => array_map(function (array $m) use ($statusRow): array {
-                $sameDomain = $statusRow['domain_host'] === $m['domain_host'];
+                $sameDomain = ($statusRow['domain_host'] ?? '') === $m['domain_host'];
 
                 return [
                     'id' => (string) $m['account_id'],

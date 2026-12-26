@@ -28,7 +28,7 @@ final class Remote
             }
             [$username, $host] = $parts;
             $existing = $c->db()->queryOne(
-                'SELECT * FROM accounts WHERE is_remote = true AND lower(username) = lower(:n) AND host = :h',
+                'SELECT a.*, a.host AS domain_host FROM accounts a WHERE a.is_remote = true AND lower(a.username) = lower(:n) AND a.host = :h',
                 ['n' => $username, 'h' => strtolower($host)]
             );
             if ($existing !== null && $existing['actor_fetched_at'] !== null) {
@@ -40,7 +40,7 @@ final class Remote
             }
         }
 
-        return self::fetchActor($c, $uri, $host) ?? $c->db()->queryOne('SELECT * FROM accounts WHERE uri = :u', ['u' => $uri]);
+        return self::fetchActor($c, $uri, $host) ?? $c->db()->queryOne('SELECT a.*, a.host AS domain_host FROM accounts a WHERE a.uri = :u', ['u' => $uri]);
     }
 
     /** Resolves a handle to the actor URI via /.well-known/webfinger. */
@@ -125,6 +125,6 @@ final class Remote
             ]
         );
 
-        return $c->db()->queryOne('SELECT * FROM accounts WHERE uri = :u', ['u' => $values['uri']]);
+        return $c->db()->queryOne('SELECT a.*, a.host AS domain_host FROM accounts a WHERE a.uri = :u', ['u' => $values['uri']]);
     }
 }

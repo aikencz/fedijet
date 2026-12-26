@@ -327,7 +327,7 @@ final class Inbox
     {
         if (preg_match('#/users/([A-Za-z0-9_]+)$#D', rtrim($actorUri, '/'), $m)) {
             $row = $c->db()->queryOne(
-                'SELECT a.* FROM accounts a
+                'SELECT a.*, a.host AS domain_host FROM accounts a
                  JOIN users u ON u.id = a.user_id
                  WHERE a.is_remote = false AND lower(u.username) = lower(:n) LIMIT 1',
                 ['n' => $m[1]]
