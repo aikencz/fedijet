@@ -58,9 +58,7 @@ final class Inbox
             $signatureHeader,
             $method,
             $pathAndQuery,
-            $host,
-            $digestHeader,
-            $dateHeader,
+            $requestHeaders + ['host' => $host],
             function (string $keyId) use ($c, &$keyAccount): ?string {
                 $actor = Remote::fetchActor($c, $keyId);
                 if ($actor === null) {

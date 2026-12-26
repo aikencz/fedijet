@@ -36,6 +36,13 @@ final class Request
                 $headers[$name] = (string) $value;
             }
         }
+        // The SAPI exposes these without the HTTP_ prefix; keep them for
+        // HTTP signature verification (servers may sign content-type).
+        foreach (['CONTENT_TYPE' => 'content-type', 'CONTENT_LENGTH' => 'content-length'] as $key => $name) {
+            if (isset($server[$key]) && !isset($headers[$name])) {
+                $headers[$name] = (string) $server[$key];
+            }
+        }
 
         return $headers;
     }

@@ -52,13 +52,16 @@ final class Sign
      *
      * @param callable(string): ?string $keyFor
      */
+    /**
+     * @param array<string, string> $requestHeaders all received request headers
+     *      (lowercased names); any signed header is reconstructed from them
+     * @param callable(string): ?string $keyFor
+     */
     public static function verifyHeader(
         string $signatureHeader,
         string $method,
         string $pathAndQuery,
-        string $host,
-        string $digest,
-        string $date,
+        array $requestHeaders,
         callable $keyFor,
     ): bool {
         $params = [];
@@ -76,24 +79,23 @@ final class Sign
             return false;
         }
 
-        $values = [
-            'request-target' => strtolower($method) . ' ' . $pathAndQuery,
-            'host' => $host,
-            'date' => $date,
-            'digest' => $digest,
-        ];
+        $headers = array_change_key_case($requestHeaders, CASE_LOWER);
+        $headers['(request-target)'] = strtolower($method) . ' ' . $pathAndQuery;
         $lines = [];
         foreach (preg_split('/\s+/', strtolower($headerNames)) ?: [] as $name) {
             if ($name === '') {
                 continue;
             }
-            if ($name === '(request-target)') {
-                $lines[] = '(request-target): ' . $values['request-target'];
-            } elseif (isset($values[$name])) {
-                $lines[] = $name . ': ' . $values[$name];
-            } else {
-                return false; // signed header we cannot reconstruct
+            if (!array_key_exists($name, $headers)) {
+                \Fedijet\Log\Log::debug('sign: signed header not received', [
+                    'header' => $name,
+                    'signed' => $headerNames,
+                    'received' => array_keys($headers),
+                ]);
+
+                return false;
             }
+            $lines[] = ($name === '(request-target)' ? '(request-target)' : $name) . ': ' . $headers[$name];
         }
         $public = $keyFor($keyId);
         if ($public === null || $public === '') {
