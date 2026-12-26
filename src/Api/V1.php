@@ -422,15 +422,32 @@ final class V1
                     null,
                     reblogOf: $id,
                 );
+                $existing = $x->c->db()->queryOne(
+                    'SELECT id FROM statuses WHERE account_id = :a AND reblog_of_id = :r AND deleted_at IS NULL',
+                    ['a' => $accountId, 'r' => $id]
+                );
             }
-        } else {
-            $x->c->db()->execute(
-                'UPDATE statuses SET deleted_at = now() WHERE account_id = :a AND reblog_of_id = :r AND deleted_at IS NULL',
-                ['a' => $accountId, 'r' => $id]
-            );
+            // Mastodon returns the wrapper status with the original nested
+            // inside; clients check the reblogged flag to confirm success.
+            $wrapper = $x->c->statuses()->find((int) $existing['id']) ?? throw new ApiError(500, 'Could not reblog.');
+            $json = $x->c->serializers()->status($wrapper, $accountId);
+            $json['reblogged'] = true;
+            if (isset($json['reblog'])) {
+                $json['reblog']['reblogged'] = true;
+                $json['reblog']['reblogs_count'] = max(1, (int) $json['reblog']['reblogs_count']);
+            }
+
+            return Response::json($json);
         }
 
-        return Response::json($x->c->serializers()->status($row, $accountId));
+        $x->c->db()->execute(
+            'UPDATE statuses SET deleted_at = now() WHERE account_id = :a AND reblog_of_id = :r AND deleted_at IS NULL',
+            ['a' => $accountId, 'r' => $id]
+        );
+        $json = $x->c->serializers()->status($row, $accountId);
+        $json['reblogged'] = false;
+
+        return Response::json($json);
     }
 
     private static function favourites(Ctx $x, Request $q): Response
