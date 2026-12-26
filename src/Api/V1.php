@@ -376,6 +376,8 @@ final class V1
             throw new ApiError(403, 'You can only delete your own statuses.');
         }
         $x->c->statuses()->softDelete($id);
+        // Deleting a status also removes all boosts of it.
+        $x->c->statuses()->softDeleteWhere('reblog_of_id = :i', ['i' => $id]);
 
         return Response::json(['text' => 'Status deleted.']);
     }

@@ -49,7 +49,13 @@ final class StatusRepo
 
     public function softDelete(int $id): void
     {
-        $this->db->execute('UPDATE statuses SET deleted_at = now() WHERE id = :i', ['i' => $id]);
+        $this->db->execute('UPDATE statuses SET deleted_at = now() WHERE id = :i AND deleted_at IS NULL', ['i' => $id]);
+    }
+
+    /** @param array<string, mixed> $params */
+    public function softDeleteWhere(string $where, array $params): void
+    {
+        $this->db->execute("UPDATE statuses SET deleted_at = now() WHERE {$where} AND deleted_at IS NULL", $params);
     }
 
     public function favourite(int $accountId, int $statusId): void
@@ -94,7 +100,8 @@ final class StatusRepo
     /** @return array<int, array<string, mixed>> */
     public function homeTimeline(int $accountId, ?string $maxId = null, ?string $sinceId = null, int $limit = 20): array
     {
-        $where = ['s.deleted_at IS NULL', 'u.disabled = false'];
+        $where = ['s.deleted_at IS NULL', 'u.disabled = false',
+            '(s.reblog_of_id IS NULL OR EXISTS (SELECT 1 FROM statuses o WHERE o.id = s.reblog_of_id AND o.deleted_at IS NULL))'];
         $params = ['limit' => min(max($limit, 1), 40)];
         if ($maxId !== null) {
             $where[] = 's.id < :max';
@@ -139,6 +146,7 @@ final class StatusRepo
              JOIN domains d ON d.id = s.domain_id
              WHERE s.deleted_at IS NULL AND u.disabled = false
                AND s.visibility IN ('public', 'unlisted')
+               AND (s.reblog_of_id IS NULL OR EXISTS (SELECT 1 FROM statuses o WHERE o.id = s.reblog_of_id AND o.deleted_at IS NULL))
                AND {$domainCond}
              ORDER BY s.id DESC
              LIMIT :limit",
@@ -168,7 +176,8 @@ final class StatusRepo
              JOIN accounts a ON a.id = s.account_id
              JOIN users u ON u.id = a.user_id
              JOIN domains d ON d.id = s.domain_id
-             WHERE s.deleted_at IS NULL AND u.disabled = false AND s.account_id = :a AND {$vis}
+             WHERE s.deleted_at IS NULL AND u.disabled = false AND s.account_id = :a
+               AND (s.reblog_of_id IS NULL OR EXISTS (SELECT 1 FROM statuses o WHERE o.id = s.reblog_of_id AND o.deleted_at IS NULL)) AND {$vis}
              ORDER BY s.id DESC
              LIMIT :limit",
             $params
