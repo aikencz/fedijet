@@ -53,6 +53,7 @@ final class V1
         // Timelines
         $r->get('/api/v1/timelines/home', fn (Ctx $x, Request $q): Response => self::timelineHome($x, $q));
         $r->get('/api/v1/timelines/public', fn (Ctx $x, Request $q): Response => self::timelinePublic($x, $q));
+        $r->get('/api/v1/timelines/direct', fn (Ctx $x, Request $q): Response => self::timelineDirect($x, $q));
 
         // Media
         $r->post('/api/v1/media', fn (Ctx $x, Request $q): Response => self::mediaUpload($x, $q));
@@ -70,7 +71,7 @@ final class V1
         // they return empty collections, like Mastodon does when there is no data.
         $empty = fn (): Response => Response::json([]);
         $r->get('/api/v1/notifications', $empty);
-        $r->get('/api/v1/conversations', $empty);
+        $r->get('/api/v1/conversations', fn (Ctx $x, Request $q): Response => self::conversations($x, $q));
         $r->get('/api/v1/lists', $empty);
         $r->get('/api/v1/bookmarks', $empty);
         $r->get('/api/v1/announcements', $empty);
@@ -332,10 +333,17 @@ final class V1
             throw new ApiError(422, 'Invalid visibility.');
         }
         $inReplyTo = null;
+        $parent = null;
         $replyToId = $q->str('in_reply_to_id');
         if ($replyToId !== '') {
             $parent = self::resolveOriginal($x, (int) $replyToId);
             $inReplyTo = (int) $parent['id'];
+        }
+        // Direct messages are routed by @mentions; store them so the
+        // recipient sees the message in their DM timeline/conversations.
+        $mentionedIds = self::extractMentions($x, $content);
+        if ($parent !== null && !in_array((int) $parent['account_id'], $mentionedIds, true) && (int) $parent['account_id'] !== $accountId) {
+            $mentionedIds[] = (int) $parent['account_id'];
         }
         $statusId = $x->c->statuses()->create(
             (int) $x->account['domain_id'],
@@ -346,6 +354,7 @@ final class V1
             $q->str('language') ?: null,
             $q->str('spoiler_text'),
             filter_var($q->str('sensitive', ''), FILTER_VALIDATE_BOOL) ?: false,
+            mentionedAccountIds: $mentionedIds,
         );
         foreach ($mediaIds as $mid) {
             $x->c->media()->attach((int) $mid, $accountId, $statusId);
@@ -361,7 +370,8 @@ final class V1
         $row = $x->c->statuses()->find($id) ?? throw new ApiError(404, 'Record not found.');
         if (in_array($row['visibility'], ['private', 'direct'], true)
             && (int) $row['account_id'] !== $accountId
-            && !$x->c->accounts()->follows($accountId, (int) $row['account_id'])) {
+            && !$x->c->accounts()->follows($accountId, (int) $row['account_id'])
+            && !$x->c->statuses()->mentionsAccount($id, $accountId)) {
             throw new ApiError(404, 'Record not found.');
         }
 
@@ -489,6 +499,112 @@ final class V1
         );
 
         return Response::json(array_map(fn (array $r): array => $x->c->serializers()->status($r, $accountId), $rows));
+    }
+
+    /** @return array<int, int> mentioned account ids found in the text */
+    private static function extractMentions(Ctx $x, string $content): array
+    {
+        $ids = [];
+        if (preg_match_all('/@([a-zA-Z0-9_]+)(?:@([a-zA-Z0-9.-]+))?/', $content, $m, PREG_SET_ORDER) === 0) {
+            return $ids;
+        }
+        foreach ($m as $mention) {
+            $host = $mention[2] ?? '';
+            $domain = $host === '' ? null : $x->c->domains()->findByHost(strtolower($host));
+            if ($host !== '' && $domain === null) {
+                continue; // unknown remote domain
+            }
+            if ($host === '') {
+                // No domain given: prefer the active domain, fall back to any local match.
+                $row = $x->c->db()->queryOne(
+                    'SELECT a.id FROM accounts a
+                     JOIN users u ON u.id = a.user_id
+                     JOIN domains d ON d.id = a.domain_id
+                     WHERE u.disabled = false AND lower(u.username) = lower(:n) AND d.id = :d',
+                    ['n' => $mention[1], 'd' => $x->domain['id']]
+                ) ?? $x->c->db()->queryOne(
+                    'SELECT a.id FROM accounts a
+                     JOIN users u ON u.id = a.user_id
+                     WHERE u.disabled = false AND lower(u.username) = lower(:n)',
+                    ['n' => $mention[1]]
+                );
+            } else {
+                $row = $x->c->db()->queryOne(
+                    'SELECT a.id FROM accounts a
+                     JOIN users u ON u.id = a.user_id
+                     JOIN domains d ON d.id = a.domain_id
+                     WHERE u.disabled = false AND lower(u.username) = lower(:n) AND d.host = :h',
+                    ['n' => $mention[1], 'h' => strtolower($host)]
+                );
+            }
+            if ($row !== null) {
+                $ids[] = (int) $row['id'];
+            }
+        }
+
+        return array_values(array_unique($ids));
+    }
+
+    private static function timelineDirect(Ctx $x, Request $q): Response
+    {
+        $accountId = $x->requireAccountId();
+        $rows = $x->c->statuses()->directTimeline(
+            $accountId,
+            $q->str('max_id') ?: null,
+            (int) $q->str('limit', '20')
+        );
+
+        return Response::json(array_map(fn (array $r): array => $x->c->serializers()->status($r, $accountId), $rows));
+    }
+
+    private static function conversations(Ctx $x, Request $q): Response
+    {
+        $accountId = $x->requireAccountId();
+        $rows = $x->c->statuses()->directTimeline($accountId, null, 60);
+
+        // Group DMs into conversations by the set of other participants.
+        $groups = [];
+        foreach ($rows as $row) {
+            $others = [];
+            if ((int) $row['account_id'] !== $accountId) {
+                $others[] = (int) $row['account_id'];
+            }
+            foreach ($x->c->statuses()->mentionsFor((int) $row['id']) as $mention) {
+                if ($mention['account_id'] !== $accountId) {
+                    $others[] = $mention['account_id'];
+                }
+            }
+            $others = array_values(array_unique($others));
+            sort($others);
+            $key = implode(',', $others);
+            $groups[$key]['last_id'] = max((int) $row['id'], $groups[$key]['last_id'] ?? 0);
+            foreach ($others as $other) {
+                $groups[$key]['accounts'][$other] = true;
+            }
+        }
+
+        $out = [];
+        foreach ($groups as $key => $group) {
+            $last = $x->c->statuses()->find($group['last_id']);
+            if ($last === null) {
+                continue;
+            }
+            $accounts = [];
+            foreach (array_keys($group['accounts']) as $otherId) {
+                $accountRow = $x->c->accounts()->find((int) $otherId);
+                if ($accountRow !== null) {
+                    $accounts[] = $x->c->serializers()->account($accountRow, $accountId, $x->domain['host']);
+                }
+            }
+            $out[] = [
+                'id' => (string) crc32((string) $key),
+                'unread' => false,
+                'accounts' => $accounts,
+                'last_status' => $x->c->serializers()->status($last, $accountId),
+            ];
+        }
+
+        return Response::json($out);
     }
 
     private static function timelinePublic(Ctx $x, Request $q): Response

@@ -26,7 +26,9 @@ final class StatusRepo
         );
     }
 
-    public function create(int $domainId, int $accountId, string $content, string $visibility, ?int $inReplyTo, ?string $language, string $spoilerText = '', bool $sensitive = false, ?int $reblogOf = null): int
+
+    /** @param array<int, int> $mentionedAccountIds */
+    public function create(int $domainId, int $accountId, string $content, string $visibility, ?int $inReplyTo, ?string $language, string $spoilerText = '', bool $sensitive = false, ?int $reblogOf = null, array $mentionedAccountIds = []): int
     {
         $this->db->execute(
             'INSERT INTO statuses (domain_id, account_id, in_reply_to_id, reblog_of_id, content, spoiler_text, visibility, sensitive, language)
@@ -44,7 +46,15 @@ final class StatusRepo
             ]
         );
 
-        return $this->db->lastInsertId('statuses_id_seq');
+        $statusId = $this->db->lastInsertId('statuses_id_seq');
+        foreach ($mentionedAccountIds as $mentionedId) {
+            $this->db->execute(
+                'INSERT INTO mentions (status_id, account_id) VALUES (:s, :a) ON CONFLICT DO NOTHING',
+                ['s' => $statusId, 'a' => $mentionedId]
+            );
+        }
+
+        return $statusId;
     }
 
     public function softDelete(int $id): void
@@ -207,6 +217,57 @@ final class StatusRepo
         return $this->db->query(
             'SELECT s.id FROM statuses s WHERE s.reblog_of_id = :i AND s.deleted_at IS NULL',
             ['i' => $statusId]
+        );
+    }
+
+    /** @return array<int, array{account_id: int, username: string, domain_host: string}> */
+    public function mentionsFor(int $statusId): array
+    {
+        return array_map(static function (array $r): array {
+            return ['account_id' => (int) $r['account_id'], 'username' => (string) $r['username'], 'domain_host' => (string) $r['domain_host']];
+        }, $this->db->query(
+            'SELECT m.account_id, u.username, d.host AS domain_host
+             FROM mentions m
+             JOIN accounts a ON a.id = m.account_id
+             JOIN users u ON u.id = a.user_id
+             JOIN domains d ON d.id = a.domain_id
+             WHERE m.status_id = :s ORDER BY m.created_at',
+            ['s' => $statusId]
+        ));
+    }
+
+    public function mentionsAccount(int $statusId, int $accountId): bool
+    {
+        return $this->db->queryOne(
+            'SELECT 1 FROM mentions WHERE status_id = :s AND account_id = :a',
+            ['s' => $statusId, 'a' => $accountId]
+        ) !== null;
+    }
+
+    /** @return array<int, array<string, mixed>> */
+    public function directTimeline(int $accountId, ?string $maxId = null, int $limit = 20): array
+    {
+        $params = ['me' => $accountId, 'limit' => min(max($limit, 1), 40)];
+        $max = '';
+        if ($maxId !== null) {
+            $params['max'] = (int) $maxId;
+            $max = ' AND s.id < :max';
+        }
+
+        return $this->db->query(
+            "SELECT s.*, u.username, d.host AS domain_host
+             FROM statuses s
+             JOIN accounts a ON a.id = s.account_id
+             JOIN users u ON u.id = a.user_id
+             JOIN domains d ON d.id = s.domain_id
+             WHERE s.deleted_at IS NULL AND u.disabled = false
+               AND s.visibility = 'direct'
+               AND (s.account_id = :me
+                    OR EXISTS (SELECT 1 FROM mentions m WHERE m.status_id = s.id AND m.account_id = :me))
+               {$max}
+             ORDER BY s.id DESC
+             LIMIT :limit",
+            $params
         );
     }
 

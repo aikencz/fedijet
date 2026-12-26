@@ -115,7 +115,16 @@ final class Serializers
             'reblog' => null,
             'account' => $account === null ? null : $this->account($account, $viewerAccountId, (string) $statusRow['domain_host']),
             'media_attachments' => array_map(fn (array $m): array => $this->mediaAttachment($m), $mediaRows),
-            'mentions' => [],
+            'mentions' => array_map(function (array $m) use ($statusRow): array {
+                $sameDomain = $statusRow['domain_host'] === $m['domain_host'];
+
+                return [
+                    'id' => (string) $m['account_id'],
+                    'username' => $m['username'],
+                    'acct' => $sameDomain ? $m['username'] : $m['username'] . '@' . $m['domain_host'],
+                    'url' => 'https://' . $m['domain_host'] . '/@' . $m['username'],
+                ];
+            }, $this->statuses->mentionsFor($id)),
             'tags' => [],
             'emojis' => [],
             'card' => null,
