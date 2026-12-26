@@ -286,7 +286,7 @@ final class V1
         $limit = (int) $q->str('limit', '20');
         $maxId = $q->str('max_id') ?: null;
         $excludeReplies = $q->str('exclude_replies') === 'true';
-        $rows = $x->c->statuses()->byAccount($id, $maxId, $limit);
+        $rows = $x->c->statuses()->byAccount($id, $accountId, $maxId, $limit);
         if ($excludeReplies) {
             $rows = array_values(array_filter($rows, static fn (array $r): bool => $r['in_reply_to_id'] === null));
         }

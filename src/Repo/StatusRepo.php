@@ -132,9 +132,17 @@ final class StatusRepo
              WHERE {$w}
                AND (s.account_id = :me
                     OR s.account_id IN (SELECT target_account_id FROM follows WHERE account_id = :me))
+               AND (
+                    s.account_id = :me2
+                    OR s.visibility IN ('public', 'unlisted')
+                    OR (s.visibility = 'private'
+                        AND s.account_id IN (SELECT target_account_id FROM follows WHERE account_id = :me2))
+                    OR (s.visibility = 'direct'
+                        AND EXISTS (SELECT 1 FROM mentions m WHERE m.status_id = s.id AND m.account_id = :me2))
+               )
              ORDER BY s.id DESC
              LIMIT :limit",
-            $params + ['me' => $accountId]
+            $params + ['me' => $accountId, 'me2' => $accountId]
         );
     }
 
@@ -165,15 +173,29 @@ final class StatusRepo
     }
 
     /** @return array<int, array<string, mixed>> */
-    public function byAccount(int $accountId, ?string $maxId = null, int $limit = 20, string $visibilityFilter = ''): array
+    public function byAccount(int $accountId, ?int $viewerAccountId = null, ?string $maxId = null, int $limit = 20, string $visibilityFilter = ''): array
     {
         $params = ['a' => $accountId, 'limit' => min(max($limit, 1), 40)];
-        $vis = match ($visibilityFilter) {
-            '' => "s.visibility IN ('public', 'unlisted')",
-            default => 's.visibility = :' . 'v',
-        };
-        if (str_contains($vis, ':v')) {
+        if ($viewerAccountId === $accountId) {
+            $vis = $visibilityFilter === '' ? 'true' : 's.visibility = :v';
+        } elseif ($visibilityFilter === '') {
+            $vis = "(s.visibility IN ('public', 'unlisted')
+                    OR (s.visibility = 'private' AND EXISTS (SELECT 1 FROM follows f WHERE f.account_id = :viewer AND f.target_account_id = s.account_id))
+                    OR (s.visibility = 'direct' AND EXISTS (SELECT 1 FROM mentions m WHERE m.status_id = s.id AND m.account_id = :viewer)))";
+        } elseif (in_array($visibilityFilter, ['public', 'unlisted'], true)) {
+            $vis = "s.visibility IN ('public', 'unlisted')";
+        } elseif ($visibilityFilter === 'private') {
+            $vis = "s.visibility = 'private' AND EXISTS (SELECT 1 FROM follows f WHERE f.account_id = :viewer AND f.target_account_id = s.account_id)";
+        } elseif ($visibilityFilter === 'direct') {
+            $vis = "s.visibility = 'direct' AND EXISTS (SELECT 1 FROM mentions m WHERE m.status_id = s.id AND m.account_id = :viewer)";
+        } else {
+            $vis = 'false';
+        }
+        if (str_contains($vis, ':v') && $visibilityFilter !== '') {
             $params['v'] = $visibilityFilter;
+        }
+        if ($viewerAccountId !== $accountId) {
+            $params['viewer'] = $viewerAccountId;
         }
         if ($maxId !== null) {
             $params['max'] = (int) $maxId;

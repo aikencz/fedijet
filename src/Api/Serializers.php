@@ -54,7 +54,7 @@ final class Serializers
             'header_static' => "https://{$host}/media/default_header",
             'followers_count' => count($followers),
             'following_count' => count($following),
-            'statuses_count' => count($this->statuses->byAccount($id, null, 200)),
+            'statuses_count' => count($this->statuses->byAccount($id, $viewerAccountId, null, 200)),
             'last_status_at' => null,
             'fields' => $fields,
             'emojis' => [],
