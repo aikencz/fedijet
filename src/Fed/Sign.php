@@ -47,6 +47,32 @@ final class Sign
     }
 
     /**
+     * Signed GET headers for fetching from authorized-fetch instances.
+     * @return array<string, string>
+     */
+    public static function signedGetHeaders(string $privatePem, string $keyId, string $url): array
+    {
+        $parts = parse_url($url);
+        $host = (string) ($parts['host'] ?? '');
+        $path = ($parts['path'] ?? '/') . (isset($parts['query']) ? '?' . $parts['query'] : '');
+        $date = self::date();
+        $accept = 'application/activity+json, application/ld+json';
+        $signing = "(request-target): get {$path}\nhost: {$host}\ndate: {$date}\naccept: {$accept}";
+        $signature = Keys::sign($privatePem, $signing);
+
+        return [
+            'Host' => $host,
+            'Date' => $date,
+            'Accept' => $accept,
+            'Signature' => sprintf(
+                'keyId="%s",algorithm="rsa-sha256",headers="(request-target) host date accept",signature="%s"',
+                $keyId,
+                $signature
+            ),
+        ];
+    }
+
+    /**
      * Verifies an incoming Signature header against the request values.
      * $keyFor receives the keyId and must return the actor's public key PEM
      * (fetching the actor is up to the caller) or null.

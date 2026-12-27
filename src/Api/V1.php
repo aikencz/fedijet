@@ -718,7 +718,7 @@ final class V1
             if ($host !== '' && $domain === null) {
                 // Remote domain: resolve the mentioned actor (account row or
                 // webfinger) so federated mentions and DMs get delivered.
-                $remote = \Fedijet\Fed\Remote::resolveAccount($x->c, $mention[1] . '@' . strtolower($host));
+                $remote = \Fedijet\Fed\Remote::resolveAccount($x->c, $mention[1] . '@' . strtolower($host), $x->user);
                 if ($remote !== null) {
                     $ids[] = (int) $remote['id'];
                 }
@@ -979,7 +979,7 @@ final class V1
             if ($termHost !== null && $termHost !== '' && $rows === []
                 && $x->c->domains()->findByHost(strtolower($termHost)) === null) {
                 // Unknown remote domain: resolve via webfinger so users can be found and followed.
-                $remote = \Fedijet\Fed\Remote::resolveAccount($x->c, $name . '@' . strtolower($termHost));
+                $remote = \Fedijet\Fed\Remote::resolveAccount($x->c, $name . '@' . strtolower($termHost), $x->user);
                 if ($remote !== null) {
                     $accounts[] = $x->c->serializers()->account($remote, $accountId, $x->domain['host']);
                 }

@@ -15,7 +15,7 @@ final class Remote
      * Resolves "user@host" (or an actor URI) to a remote account row.
      * @return array<string, mixed>|null
      */
-    public static function resolveAccount(Container $c, string $handle): ?array
+    public static function resolveAccount(Container $c, string $handle, ?array $asUser = null): ?array
     {
         $handle = ltrim(trim($handle), '@');
         $uri = null;
@@ -40,7 +40,7 @@ final class Remote
             }
         }
 
-        return self::fetchActor($c, $uri, $host) ?? $c->db()->queryOne('SELECT a.*, a.host AS domain_host FROM accounts a WHERE a.uri = :u', ['u' => $uri]);
+        return self::fetchActor($c, $uri, $host, $asUser) ?? $c->db()->queryOne('SELECT a.*, a.host AS domain_host FROM accounts a WHERE a.uri = :u', ['u' => $uri]);
     }
 
     /** Resolves a handle to the actor URI via /.well-known/webfinger. */
@@ -49,9 +49,9 @@ final class Remote
         $base = Http::baseUrlForHost($c, $host);
         $url = $base . '/.well-known/webfinger?resource=' . rawurlencode('acct:' . $username . '@' . $host);
         \Fedijet\Log\Log::debug('webfinger: fetching', ['url' => $url]);
-        $res = Http::send('GET', $url, [
+        $res = self::getWithSignedRetry($c, $url, [
             'Accept' => 'application/jrd+json, application/json',
-        ]);
+        ], null);
         if ($res['status'] !== 200) {
             \Fedijet\Log\Log::warning('webfinger: failed', ['url' => $url, 'status' => $res['status']]);
 
@@ -74,13 +74,56 @@ final class Remote
     }
 
     /**
+     * A local user identity used to sign fetches (the acting user when known,
+     * otherwise the first local user with a keypair - the instance actor).
+     * @return array<string, mixed>|null
+     */
+    public static function fetchIdentity(Container $c, ?array $asUser = null): ?array
+    {
+        if ($asUser !== null && ($asUser['private_key'] ?? null) !== null) {
+            return $asUser;
+        }
+
+        return $c->db()->queryOne(
+            "SELECT u.*, d.host AS domain_host FROM users u
+             JOIN domains d ON d.id = u.domain_id
+             WHERE u.disabled = false AND u.private_key IS NOT NULL
+             ORDER BY u.id LIMIT 1"
+        );
+    }
+
+    /**
+     * GET with an HTTP-signed retry for authorized-fetch instances.
+     * @param array<string, string> $headers
+     * @return array{status: int, body: string, contentType: string}
+     */
+    private static function getWithSignedRetry(Container $c, string $url, array $headers, ?array $asUser): array
+    {
+        $res = Http::send('GET', $url, $headers);
+        if (in_array($res['status'], [401, 403], true)) {
+            $identity = self::fetchIdentity($c, $asUser);
+            if ($identity !== null) {
+                \Fedijet\Log\Log::debug('http: plain fetch refused, retrying signed', [
+                    'url' => $url,
+                    'status' => $res['status'],
+                    'as' => $identity['username'],
+                ]);
+                $keyId = Actor::baseUrl($c, (int) $identity['domain_id']) . '/users/' . $identity['username'] . '#main-key';
+                $res = Http::send('GET', $url, $headers + Sign::signedGetHeaders((string) $identity['private_key'], $keyId, $url));
+            }
+        }
+
+        return $res;
+    }
+
+    /**
      * Fetches an actor document and upserts the remote account row.
      * @return array<string, mixed>|null the account row
      */
-    public static function fetchActor(Container $c, string $uri, ?string $host = null): ?array
+    public static function fetchActor(Container $c, string $uri, ?string $host = null, ?array $asUser = null): ?array
     {
         \Fedijet\Log\Log::debug('actor: fetching', ['uri' => $uri]);
-        $res = Http::send('GET', $uri, ['Accept' => 'application/activity+json, application/ld+json']);
+        $res = self::getWithSignedRetry($c, $uri, ['Accept' => 'application/activity+json, application/ld+json'], $asUser);
         if ($res['status'] !== 200) {
             \Fedijet\Log\Log::warning('actor: fetch failed', ['uri' => $uri, 'status' => $res['status']]);
 

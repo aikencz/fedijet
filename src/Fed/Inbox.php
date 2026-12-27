@@ -59,8 +59,8 @@ final class Inbox
             $method,
             $pathAndQuery,
             $requestHeaders + ['host' => $host],
-            function (string $keyId) use ($c, &$keyAccount): ?string {
-                $actor = Remote::fetchActor($c, $keyId);
+            function (string $keyId) use ($c, $targetUser, &$keyAccount): ?string {
+                $actor = Remote::fetchActor($c, $keyId, null, $targetUser);
                 if ($actor === null) {
                     return null;
                 }
