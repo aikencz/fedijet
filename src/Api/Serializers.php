@@ -19,7 +19,37 @@ final class Serializers
         private readonly MediaRepo $media,
         private readonly StatusRepo $statuses,
         private readonly DomainRepo $domains,
+        private readonly \Fedijet\Repo\EmojiRepo $emojis,
     ) {
+    }
+
+    /** Replaces :shortcode: with an <img> tag for local custom emoji. */
+    private function renderEmojis(string $content): string
+    {
+        if (!str_contains($content, ':')) {
+            return $content;
+        }
+        $base = \Fedijet\Fed\Actor::staticBaseUrl($this->domains, null, \Fedijet\App::currentHost());
+        foreach ($this->emojis->map($base) as $shortcode => $url) {
+            $content = str_replace(
+                ':' . $shortcode . ':',
+                '<img src="' . $url . '" alt=":' . $shortcode . ':" title=":' . $shortcode . ':" class="emoji" loading="lazy">',
+                $content
+            );
+        }
+
+        return $content;
+    }
+
+    /** @param array<string, mixed> $listRow */
+    public function list(array $listRow): array
+    {
+        return [
+            'id' => (string) (int) $listRow['id'],
+            'title' => (string) $listRow['title'],
+            'replies_policy' => (string) ($listRow['replies_policy'] ?? 'list'),
+            'exclusive' => false,
+        ];
     }
 
     /** @param array<string, mixed> $accountRow */
@@ -142,6 +172,7 @@ final class Serializers
         $content = (bool) ($statusRow['content_is_html'] ?? false)
             ? (string) $statusRow['content']
             : $this->htmlContent((string) $statusRow['content']);
+        $content = $this->renderEmojis($content);
         $status = [
             'id' => (string) $id,
             'created_at' => $this->date((string) $statusRow['created_at']),

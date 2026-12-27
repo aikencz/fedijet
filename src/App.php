@@ -55,6 +55,14 @@ final class App
         \Fedijet\Fed\Fed::routes($this->router);
     }
 
+    private static ?string $currentHost = null;
+
+    /** The request's host, for serializers that need absolute URLs. */
+    public static function currentHost(): ?string
+    {
+        return self::$currentHost;
+    }
+
     public function run(Request $req): Response
     {
         try {
@@ -76,6 +84,7 @@ final class App
 
             $domain = null;
             $host = $req->host();
+            self::$currentHost = $host;
             if ($host !== '') {
                 $domain = $this->c->domains()->findByHost($host);
                 if ($domain === null) {

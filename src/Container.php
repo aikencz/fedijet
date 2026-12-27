@@ -53,6 +53,16 @@ final class Container
         return $this->get(Repo\NotificationRepo::class, fn (): Repo\NotificationRepo => new Repo\NotificationRepo($this->db()));
     }
 
+    public function lists(): Repo\ListRepo
+    {
+        return $this->get(Repo\ListRepo::class, fn (): Repo\ListRepo => new Repo\ListRepo($this->db()));
+    }
+
+    public function emojis(): Repo\EmojiRepo
+    {
+        return $this->get(Repo\EmojiRepo::class, fn (): Repo\EmojiRepo => new Repo\EmojiRepo($this->db()));
+    }
+
     public function media(): Repo\MediaRepo
     {
         return $this->get(Repo\MediaRepo::class, fn (): Repo\MediaRepo => new Repo\MediaRepo($this->db()));
@@ -60,7 +70,7 @@ final class Container
 
     public function serializers(): Api\Serializers
     {
-        return $this->get(Api\Serializers::class, fn (): Api\Serializers => new Api\Serializers($this->accounts(), $this->media(), $this->statuses(), $this->domains()));
+        return $this->get(Api\Serializers::class, fn (): Api\Serializers => new Api\Serializers($this->accounts(), $this->media(), $this->statuses(), $this->domains(), $this->emojis()));
     }
 
     /**

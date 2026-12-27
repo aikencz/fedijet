@@ -25,7 +25,7 @@ final class V1
         $r->post('/api/v1/push/subscription', fn (Ctx $x): Response => self::pushSubscriptionStub());
         $r->delete('/api/v1/push/subscription', fn (Ctx $x): Response => Response::json([]));
         $r->get('/api/v1/instance/peers', fn (): Response => Response::json([]));
-        $r->get('/api/v1/custom_emojis', fn (): Response => Response::json([]), auth: false);
+        $r->get('/api/v1/custom_emojis', fn (Ctx $x): Response => self::customEmojis($x), auth: false);
         $r->get('/api/v1/filters', fn (Ctx $x): Response => Response::json([]), auth: false);
         $r->post('/api/v1/apps', fn (Ctx $x, Request $q): Response => self::registerApp($c, $q), auth: false);
         $r->post('/oauth/token', fn (Ctx $x, Request $q): Response => self::oauthToken($x, $q), auth: false);
@@ -106,7 +106,16 @@ final class V1
         $r->get('/api/v1/conversations', fn (Ctx $x, Request $q): Response => self::conversations($x, $q));
         $r->post('/api/v1/conversations/{id}/read', fn (Ctx $x, Request $q, array $p): Response => self::conversationRead($x, (string) $p['id']));
         $r->delete('/api/v1/conversations/{id}', fn (Ctx $x, Request $q, array $p): Response => self::conversationDelete($x, (string) $p['id']));
-        $r->get('/api/v1/lists', $empty);
+        $r->get('/api/v1/lists', fn (Ctx $x, Request $q): Response => self::listsIndex($x, $q));
+        $r->post('/api/v1/lists', fn (Ctx $x, Request $q): Response => self::listsCreate($x, $q));
+        $r->get('/api/v1/lists/{id}', fn (Ctx $x, Request $q, array $p): Response => self::listsShow($x, (int) $p['id']));
+        $r->put('/api/v1/lists/{id}', fn (Ctx $x, Request $q, array $p): Response => self::listsUpdate($x, $q, (int) $p['id']));
+        $r->patch('/api/v1/lists/{id}', fn (Ctx $x, Request $q, array $p): Response => self::listsUpdate($x, $q, (int) $p['id']));
+        $r->delete('/api/v1/lists/{id}', fn (Ctx $x, Request $q, array $p): Response => self::listsDelete($x, (int) $p['id']));
+        $r->get('/api/v1/lists/{id}/accounts', fn (Ctx $x, Request $q, array $p): Response => self::listsAccounts($x, $q, (int) $p['id']));
+        $r->post('/api/v1/lists/{id}/accounts', fn (Ctx $x, Request $q, array $p): Response => self::listsAccountsAdd($x, $q, (int) $p['id']));
+        $r->delete('/api/v1/lists/{id}/accounts', fn (Ctx $x, Request $q, array $p): Response => self::listsAccountsRemove($x, $q, (int) $p['id']));
+        $r->get('/api/v1/timelines/list/{id}', fn (Ctx $x, Request $q, array $p): Response => self::timelineList($x, $q, (int) $p['id']));
         $r->get('/api/v1/bookmarks', fn (Ctx $x, Request $q): Response => self::bookmarks($x, $q));
         $r->get('/api/v1/announcements', $empty);
         $r->get('/api/v1/endorsements', $empty);
@@ -116,8 +125,8 @@ final class V1
         $r->get('/api/v1/trends/tags', $empty, auth: false);
         $r->get('/api/v1/trends/statuses', $empty, auth: false);
         $r->get('/api/v1/trends/links', $empty, auth: false);
-        $r->get('/api/v1/instance/activity', $empty, auth: false);
-        $r->get('/api/v1/instance/rules', $empty, auth: false);
+        $r->get('/api/v1/instance/activity', fn (Ctx $x): Response => self::instanceActivity($x), auth: false);
+        $r->get('/api/v1/instance/rules', fn (Ctx $x): Response => self::instanceRules($x), auth: false);
         $r->get('/api/v1/markers', fn (Ctx $x): Response => Response::json((object) []));
         $r->post('/api/v1/markers', fn (Ctx $x): Response => Response::json((object) []));
     }
@@ -1233,6 +1242,162 @@ final class V1
         $x->c->statuses()->removeFeaturedTag($accountId, $id);
 
         return Response::json([]);
+    }
+
+    private static function listsIndex(Ctx $x, Request $q): Response
+    {
+        $accountId = $x->requireAccountId();
+        $contains = $q->str('account_id');
+        $rows = $x->c->lists()->forAccount($accountId, $contains !== '' ? (int) $contains : null);
+
+        return Response::json(array_map(fn (array $r): array => $x->c->serializers()->list($r), $rows));
+    }
+
+    private static function listsCreate(Ctx $x, Request $q): Response
+    {
+        $accountId = $x->requireAccountId();
+        $title = trim($q->str('title'));
+        if ($title === '') {
+            throw new ApiError(422, 'title is required.');
+        }
+        $policy = in_array($q->str('replies_policy'), ['followed', 'list', 'none'], true) ? $q->str('replies_policy') : 'list';
+        $id = $x->c->lists()->create($accountId, $title, $policy);
+        \Fedijet\Log\Log::info('list: created', ['id' => $id, 'title' => $title, 'owner' => $accountId]);
+
+        return Response::json($x->c->serializers()->list(['id' => $id, 'title' => $title, 'replies_policy' => $policy]));
+    }
+
+    private static function listsShow(Ctx $x, int $id): Response
+    {
+        $accountId = $x->requireAccountId();
+        $row = $x->c->lists()->find($id, $accountId) ?? throw new ApiError(404, 'Record not found.');
+
+        return Response::json($x->c->serializers()->list($row));
+    }
+
+    private static function listsUpdate(Ctx $x, Request $q, int $id): Response
+    {
+        $accountId = $x->requireAccountId();
+        $row = $x->c->lists()->find($id, $accountId) ?? throw new ApiError(404, 'Record not found.');
+        $title = trim($q->str('title', (string) $row['title']));
+        if ($title === '') {
+            throw new ApiError(422, 'title is required.');
+        }
+        $x->c->lists()->rename($id, $accountId, $title);
+
+        return Response::json($x->c->serializers()->list(['id' => $id, 'title' => $title, 'replies_policy' => $row['replies_policy']]));
+    }
+
+    private static function listsDelete(Ctx $x, int $id): Response
+    {
+        $accountId = $x->requireAccountId();
+        $x->c->lists()->find($id, $accountId) ?? throw new ApiError(404, 'Record not found.');
+        $x->c->lists()->delete($id, $accountId);
+
+        return Response::json([]);
+    }
+
+    private static function listsAccounts(Ctx $x, Request $q, int $id): Response
+    {
+        $accountId = $x->requireAccountId();
+        $x->c->lists()->find($id, $accountId) ?? throw new ApiError(404, 'Record not found.');
+        $rows = $x->c->lists()->accounts($id, $q->str('max_id') ?: null, (int) $q->str('limit', '40'));
+
+        return Response::json(array_map(
+            fn (array $r): array => $x->c->serializers()->account($r, $accountId, $x->domain['host']),
+            $rows
+        ));
+    }
+
+    private static function listsAccountsAdd(Ctx $x, Request $q, int $id): Response
+    {
+        $accountId = $x->requireAccountId();
+        $x->c->lists()->find($id, $accountId) ?? throw new ApiError(404, 'Record not found.');
+        $ids = $q->input('account_ids') ?? [];
+        if (!is_array($ids)) {
+            throw new ApiError(422, 'account_ids must be an array.');
+        }
+        foreach ($ids as $memberId) {
+            $member = $x->c->accounts()->find((int) $memberId);
+            if ($member !== null && (int) $member['id'] !== $accountId) {
+                $x->c->lists()->addAccount($id, (int) $member['id']);
+            }
+        }
+
+        return Response::json([]);
+    }
+
+    private static function listsAccountsRemove(Ctx $x, Request $q, int $id): Response
+    {
+        $accountId = $x->requireAccountId();
+        $x->c->lists()->find($id, $accountId) ?? throw new ApiError(404, 'Record not found.');
+        $ids = $q->input('account_ids') ?? [];
+        if (is_array($ids)) {
+            foreach ($ids as $memberId) {
+                $x->c->lists()->removeAccount($id, (int) $memberId);
+            }
+        }
+
+        return Response::json([]);
+    }
+
+    private static function timelineList(Ctx $x, Request $q, int $id): Response
+    {
+        $accountId = $x->requireAccountId();
+        $x->c->lists()->find($id, $accountId) ?? throw new ApiError(404, 'Record not found.');
+        $rows = $x->c->lists()->timeline($id, $accountId, $q->str('max_id') ?: null, (int) $q->str('limit', '20'));
+
+        return Response::json(array_map(fn (array $r): array => $x->c->serializers()->status($r, $accountId), $rows));
+    }
+
+    private static function customEmojis(Ctx $x): Response
+    {
+        $base = \Fedijet\Fed\Actor::baseUrl($x->c, $x->domain['id']);
+
+        return Response::json($x->c->emojis()->all($base));
+    }
+
+    private static function instanceRules(Ctx $x): Response
+    {
+        $rules = [];
+        $stored = $x->c->domains()->getSetting(null, 'instance.rules');
+        if (is_array($stored)) {
+            foreach (array_values($stored) as $i => $text) {
+                if (is_string($text) && trim($text) !== '') {
+                    $rules[] = ['id' => (string) ($i + 1), 'text' => trim($text)];
+                }
+            }
+        }
+
+        return Response::json($rules);
+    }
+
+    private static function instanceActivity(Ctx $x): Response
+    {
+        $db = $x->c->db();
+        $out = [];
+        $now = new \DateTimeImmutable('monday this week 00:00:00Z');
+        for ($i = 11; $i >= 0; $i--) {
+            $weekStart = $now->modify("-{$i} weeks");
+            $weekEnd = $weekStart->modify('+1 week');
+            $out[] = [
+                'week_at' => $weekStart->format('Y-m-d\TH:i:s.000P'),
+                'statuses' => (int) $db->queryOne(
+                    'SELECT count(*) AS n FROM statuses WHERE created_at >= :s AND created_at < :e',
+                    ['s' => $weekStart->format('Y-m-d\TH:i:sP'), 'e' => $weekEnd->format('Y-m-d\TH:i:sP')]
+                )['n'],
+                'logins' => (int) $db->queryOne(
+                    'SELECT count(*) AS n FROM oauth_tokens WHERE created_at >= :s AND created_at < :e',
+                    ['s' => $weekStart->format('Y-m-d\TH:i:sP'), 'e' => $weekEnd->format('Y-m-d\TH:i:sP')]
+                )['n'],
+                'registrations' => (int) $db->queryOne(
+                    'SELECT count(*) AS n FROM users WHERE created_at >= :s AND created_at < :e',
+                    ['s' => $weekStart->format('Y-m-d\TH:i:sP'), 'e' => $weekEnd->format('Y-m-d\TH:i:sP')]
+                )['n'],
+            ];
+        }
+
+        return Response::json($out);
     }
 
     private static function timelineTag(Ctx $x, Request $q, string $tag): Response

@@ -54,6 +54,36 @@ final class Console
 
                 return 0;
 
+            case 'emoji:add':
+                $shortcode = $positional[0] ?? throw new \InvalidArgumentException('Usage: emoji:add <shortcode> <image-file>');
+                $source = $positional[1] ?? throw new \InvalidArgumentException('Usage: emoji:add <shortcode> <image-file>');
+                if (!is_file($source)) {
+                    throw new \InvalidArgumentException("File not found: {$source}");
+                }
+                $ext = strtolower(pathinfo($source, PATHINFO_EXTENSION));
+                if (!in_array($ext, ['png', 'gif', 'webp', 'jpg', 'jpeg'], true)) {
+                    throw new \InvalidArgumentException('Supported formats: png, gif, webp, jpg.');
+                }
+                $dir = __DIR__ . '/../../public/media/emojis';
+                if (!is_dir($dir)) {
+                    mkdir($dir, 0775, true);
+                }
+                $filename = strtolower(preg_replace('/[^a-z0-9_]/', '', $shortcode) ?? bin2hex(random_bytes(4))) . '.' . $ext;
+                if (!copy($source, $dir . '/' . $filename)) {
+                    throw new \InvalidArgumentException('Could not copy the emoji file into public/media/emojis.');
+                }
+                $id = $this->c->emojis()->add($shortcode, $filename);
+                echo "Emoji :{$shortcode}: added (id {$id}) as public/media/emojis/{$filename}\n";
+
+                return 0;
+
+            case 'emoji:remove':
+                $shortcode = $positional[0] ?? throw new \InvalidArgumentException('Usage: emoji:remove <shortcode>');
+                $this->c->emojis()->remove($shortcode);
+                echo "Emoji :{$shortcode}: removed\n";
+
+                return 0;
+
             case 'domain:add':
                 $host = $positional[0] ?? throw new \InvalidArgumentException('Usage: domain:add <host>');
                 $id = $this->c->domains()->add($host);
