@@ -459,6 +459,92 @@ final class StatusRepo
         return $out;
     }
 
+    /** @param array<int, int|string> $mediaIds @param array<int, int> $mentionedIds */
+    public function schedule(int $accountId, string $text, string $visibility, ?int $inReplyTo, ?string $language, string $spoilerText, bool $sensitive, array $mediaIds, array $mentionedIds, string $scheduledAtIso): int
+    {
+        $this->db->execute(
+            'INSERT INTO scheduled_statuses
+                 (account_id, text, visibility, in_reply_to_id, language, spoiler_text, sensitive, media_ids, mentioned_ids, scheduled_at)
+             VALUES (:a, :t, :v, :r, :l, :s, :n, :m, :x, :at)',
+            [
+                'a' => $accountId,
+                't' => $text,
+                'v' => $visibility,
+                'r' => $inReplyTo,
+                'l' => $language,
+                's' => $spoilerText,
+                'n' => $sensitive,
+                'm' => json_encode(array_values($mediaIds)),
+                'x' => json_encode(array_values($mentionedIds)),
+                'at' => $scheduledAtIso,
+            ]
+        );
+
+        return (int) $this->db->queryOne('SELECT max(id) FROM scheduled_statuses WHERE account_id = :a', ['a' => $accountId])['max'];
+    }
+
+    /** @return array<int, array<string, mixed>> */
+    public function scheduledFor(int $accountId, ?string $maxId = null, int $limit = 20): array
+    {
+        $params = ['a' => $accountId, 'limit' => min(max($limit, 1), 40)];
+        $max = '';
+        if ($maxId !== null) {
+            $params['max'] = (int) $maxId;
+            $max = ' AND id < :max';
+        }
+
+        return $this->db->query(
+            "SELECT * FROM scheduled_statuses WHERE account_id = :a {$max} ORDER BY id DESC LIMIT :limit",
+            $params
+        );
+    }
+
+    /** @return array<string, mixed>|null */
+    public function findScheduled(int $id, int $accountId): ?array
+    {
+        return $this->db->queryOne(
+            'SELECT * FROM scheduled_statuses WHERE id = :i AND account_id = :a',
+            ['i' => $id, 'a' => $accountId]
+        );
+    }
+
+    public function reschedule(int $id, int $accountId, string $scheduledAtIso): void
+    {
+        $this->db->execute(
+            'UPDATE scheduled_statuses SET scheduled_at = :at WHERE id = :i AND account_id = :a',
+            ['at' => $scheduledAtIso, 'i' => $id, 'a' => $accountId]
+        );
+    }
+
+    public function cancelScheduled(int $id, int $accountId): void
+    {
+        $this->db->execute(
+            'DELETE FROM scheduled_statuses WHERE id = :i AND account_id = :a',
+            ['i' => $id, 'a' => $accountId]
+        );
+    }
+
+    /** @return array<int, array<string, mixed>> due rows with author context */
+    public function dueScheduled(): array
+    {
+        return $this->db->query(
+            'SELECT ss.*, a.domain_id AS account_domain_id, a.username AS account_username,
+                    u.id AS user_id, d.host AS domain_host, d.id AS domain_id, d.disabled AS domain_disabled
+             FROM scheduled_statuses ss
+             JOIN accounts a ON a.id = ss.account_id
+             JOIN users u ON u.id = a.user_id
+             JOIN domains d ON d.id = a.domain_id
+             WHERE ss.scheduled_at <= now()
+             ORDER BY ss.scheduled_at
+             LIMIT 50'
+        );
+    }
+
+    public function deleteScheduledRow(int $id): void
+    {
+        $this->db->execute('DELETE FROM scheduled_statuses WHERE id = :i', ['i' => $id]);
+    }
+
     /** @param array<int, string> $tags */
     public function updateStatus(int $statusId, string $content, string $spoilerText, bool $sensitive, array $tags): void
     {

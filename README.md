@@ -74,6 +74,27 @@ php bin/console config:set log.path '"/var/log/fedijet.log"'
 The log directory must be writable by the PHP-FPM user. Log writes never
 break request handling.
 
+## Scheduled statuses
+
+Statuses posted with `scheduled_at` are stored in `scheduled_statuses`
+and published by a console command:
+
+```bash
+php bin/console schedule:publish
+```
+
+Run it from a systemd timer (see `deploy/fedijet-schedule.service` and
+`deploy/fedijet-schedule.timer`):
+
+```bash
+cp deploy/fedijet-schedule.* /etc/systemd/system/
+systemctl daemon-reload
+systemctl enable --now fedijet-schedule.timer
+```
+
+Adjust `WorkingDirectory` and the PHP binary path in the service file
+for your installation.
+
 ## CLI administration
 
 ```bash

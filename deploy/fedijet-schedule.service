@@ -1,0 +1,18 @@
+# Fedora/Debian systemd unit for publishing scheduled statuses.
+# Adjust WorkingDirectory and the PHP binary path to your installation,
+# then copy both files to /etc/systemd/system/ and run:
+#   systemctl daemon-reload
+#   systemctl enable --now fedijet-schedule.timer
+
+[Unit]
+Description=Fedijet scheduled status publisher
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=www-data
+WorkingDirectory=/home/luk/luk/public_html/teamly.cz
+ExecStart=/usr/bin/php bin/console schedule:publish
+# FPM usually runs as www-data; the console only needs DB access.
+PrivateTmp=true

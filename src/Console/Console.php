@@ -54,6 +54,44 @@ final class Console
 
                 return 0;
 
+            case 'schedule:publish':
+                $due = $this->c->statuses()->dueScheduled();
+                $published = 0;
+                foreach ($due as $row) {
+                    try {
+                        $domain = $this->c->domains()->find((int) $row['domain_id']);
+                        $user = $this->c->users()->findById((int) $row['user_id']);
+                        $account = $this->c->accounts()->find((int) $row['account_id']);
+                        if ($domain === null || $user === null || $account === null || (bool) $domain['disabled'] || (bool) $user['disabled']) {
+                            $this->c->statuses()->deleteScheduledRow((int) $row['id']);
+                            continue;
+                        }
+                        $ctx = new \Fedijet\Ctx($this->c, $domain, $user, $account);
+                        \Fedijet\Api\Publisher::publish(
+                            $ctx,
+                            (string) $row['text'],
+                            (string) $row['visibility'],
+                            $row['in_reply_to_id'] === null ? null : (int) $row['in_reply_to_id'],
+                            $row['language'],
+                            (string) $row['spoiler_text'],
+                            (bool) $row['sensitive'],
+                            json_decode((string) $row['media_ids'], true) ?? [],
+                            json_decode((string) $row['mentioned_ids'], true) ?? [],
+                        );
+                        $this->c->statuses()->deleteScheduledRow((int) $row['id']);
+                        $published++;
+                    } catch (\Throwable $e) {
+                        fwrite(STDERR, "Failed to publish scheduled status #{$row['id']}: {$e->getMessage()}\n");
+                        \Fedijet\Log\Log::error('schedule: publish failed', [
+                            'id' => (int) $row['id'],
+                            'error' => $e->getMessage(),
+                        ]);
+                    }
+                }
+                echo "Published {$published} scheduled status(es).\n";
+
+                return 0;
+
             case 'emoji:add':
                 $shortcode = $positional[0] ?? throw new \InvalidArgumentException('Usage: emoji:add <shortcode> <image-file>');
                 $source = $positional[1] ?? throw new \InvalidArgumentException('Usage: emoji:add <shortcode> <image-file>');

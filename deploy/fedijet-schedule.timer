@@ -1,0 +1,12 @@
+# Runs the Fedijet scheduled status publisher every minute.
+
+[Unit]
+Description=Run Fedijet scheduled status publisher every minute
+
+[Timer]
+OnCalendar=*-*-* *:*:00
+Persistent=true
+RandomizedDelaySec=5
+
+[Install]
+WantedBy=timers.target

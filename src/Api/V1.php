@@ -70,6 +70,10 @@ final class V1
 
         // Statuses
         $r->post('/api/v1/statuses', fn (Ctx $x, Request $q): Response => self::postStatus($x, $q));
+        $r->get('/api/v1/scheduled_statuses', fn (Ctx $x, Request $q): Response => self::scheduledList($x, $q));
+        $r->get('/api/v1/scheduled_statuses/{id}', fn (Ctx $x, Request $q, array $p): Response => self::scheduledShow($x, (int) $p['id']));
+        $r->put('/api/v1/scheduled_statuses/{id}', fn (Ctx $x, Request $q, array $p): Response => self::scheduledReschedule($x, $q, (int) $p['id']));
+        $r->delete('/api/v1/scheduled_statuses/{id}', fn (Ctx $x, Request $q, array $p): Response => self::scheduledCancel($x, (int) $p['id']));
         $r->get('/api/v1/statuses/{id}', fn (Ctx $x, Request $q, array $p): Response => self::getStatus($x, (int) $p['id']));
         $r->delete('/api/v1/statuses/{id}', fn (Ctx $x, Request $q, array $p): Response => self::deleteStatus($x, (int) $p['id']));
         $r->get('/api/v1/statuses/{id}/context', fn (Ctx $x, Request $q, array $p): Response => self::statusContext($x, (int) $p['id']));
@@ -451,60 +455,60 @@ final class V1
         if ($parent !== null && !in_array((int) $parent['account_id'], $mentionedIds, true) && (int) $parent['account_id'] !== $accountId) {
             $mentionedIds[] = (int) $parent['account_id'];
         }
-        $statusId = $x->c->statuses()->create(
-            (int) $x->account['domain_id'],
-            $accountId,
+        // Scheduling: store the status and return a ScheduledStatus instead
+        // of publishing; schedule:publish (systemd timer) picks it up.
+        $scheduledAt = trim($q->str('scheduled_at'));
+        if ($scheduledAt !== '') {
+            try {
+                $when = new \DateTimeImmutable($scheduledAt);
+            } catch (\Exception) {
+                throw new ApiError(422, 'Invalid scheduled_at.');
+            }
+            if ($when <= new \DateTimeImmutable('now')) {
+                throw new ApiError(422, 'scheduled_at must be in the future.');
+            }
+            $id = $x->c->statuses()->schedule(
+                $accountId,
+                $content,
+                $visibility,
+                $inReplyTo,
+                $q->str('language') ?: null,
+                $q->str('spoiler_text'),
+                filter_var($q->str('sensitive', ''), FILTER_VALIDATE_BOOL) ?: false,
+                $mediaIds,
+                $mentionedIds,
+                $when->format('Y-m-d\TH:i:sP')
+            );
+            \Fedijet\Log\Log::info('schedule: created', [
+                'id' => $id,
+                'author' => $x->account['username'],
+                'scheduled_at' => $when->format('c'),
+            ]);
+
+            return Response::json(Publisher::scheduledJson(
+                $x->c->statuses()->findScheduled($id, $accountId) ?? throw new ApiError(500, 'Could not schedule status.'),
+                array_map(
+                    fn (int|string $mid): array => $x->c->media()->find((int) $mid) ?? [],
+                    $mediaIds
+                ),
+                $x->c->serializers()
+            ));
+        }
+        $row = Publisher::publish(
+            $x,
             $content,
             $visibility,
             $inReplyTo,
             $q->str('language') ?: null,
             $q->str('spoiler_text'),
             filter_var($q->str('sensitive', ''), FILTER_VALIDATE_BOOL) ?: false,
-            mentionedAccountIds: $mentionedIds,
+            $mediaIds,
+            $mentionedIds,
         );
-        foreach ($mediaIds as $mid) {
-            $x->c->media()->attach((int) $mid, $accountId, $statusId);
-        }
-        foreach ($mentionedIds as $mentionedId) {
-            if ((int) $mentionedId !== $accountId) {
-                $x->c->notifications()->create(
-                    (int) $mentionedId,
-                    'mention',
-                    $accountId,
-                    $statusId,
-                    'mention:' . $statusId . ':' . $accountId
-                );
-            }
-        }
-        $row = $x->c->statuses()->find($statusId) ?? throw new ApiError(500, 'Could not create status.');
-        \Fedijet\Log\Log::debug('status: created', [
-            'id' => $statusId,
-            'author' => $x->account['username'],
-            'visibility' => $visibility,
-            'has_remote_followers' => $x->c->db()->queryOne(
-                'SELECT 1 FROM follows f JOIN accounts a ON a.id = f.account_id
-                 WHERE f.target_account_id = :t AND a.is_remote = true LIMIT 1',
-                ['t' => $accountId]
-            ) !== null,
-        ]);
-        $x->c->statuses()->setTags($statusId, \Fedijet\Repo\StatusRepo::extractTags($content));
-        // Canonical AP URI for local statuses so remote interactions can map back.
-        $cUri = \Fedijet\Fed\Actor::baseUrl($x->c, (int) $x->account['domain_id'])
-            . '/users/' . $x->account['username'] . '/statuses/' . $statusId;
-        $x->c->db()->execute('UPDATE statuses SET uri = :u WHERE id = :i AND uri IS NULL', ['u' => $cUri, 'i' => $statusId]);
-        $row['uri'] = $cUri;
-        $activity = \Fedijet\Fed\Activity::createActivity($x->c, $row);
-        if (in_array($visibility, ['public', 'unlisted'], true)) {
-            \Fedijet\Fed\Deliver::toFollowers($x->c, $activity, $user, $accountId);
-        } else {
-            // Direct messages reach the mentioned remote accounts' inboxes.
-            foreach ($mentionedIds as $mentionedId) {
-                \Fedijet\Fed\Deliver::toActorInbox($x->c, $activity, $user, (int) $mentionedId);
-            }
-        }
 
         return Response::json($x->c->serializers()->status($row, $accountId));
     }
+
 
     private static function getStatus(Ctx $x, int $id): Response
     {
@@ -1094,6 +1098,64 @@ final class V1
             : $x->c->statuses()->unpin($accountId, (int) $row['id']);
 
         return Response::json($x->c->serializers()->status($row, $accountId));
+    }
+
+    private static function scheduledJson(Ctx $x, array $row): array
+    {
+        $mediaIds = json_decode((string) $row['media_ids'], true) ?? [];
+
+        return Publisher::scheduledJson($row, array_map(
+            fn (int|string $mid): array => $x->c->media()->find((int) $mid) ?? [],
+            is_array($mediaIds) ? $mediaIds : []
+        ), $x->c->serializers());
+    }
+
+    private static function scheduledList(Ctx $x, Request $q): Response
+    {
+        $accountId = $x->requireAccountId();
+        $rows = $x->c->statuses()->scheduledFor($accountId, $q->str('max_id') ?: null, (int) $q->str('limit', '20'));
+
+        return Response::json(array_map(fn (array $r): array => self::scheduledJson($x, $r), $rows));
+    }
+
+    private static function scheduledShow(Ctx $x, int $id): Response
+    {
+        $accountId = $x->requireAccountId();
+        $row = $x->c->statuses()->findScheduled($id, $accountId) ?? throw new ApiError(404, 'Record not found.');
+
+        return Response::json(self::scheduledJson($x, $row));
+    }
+
+    private static function scheduledReschedule(Ctx $x, Request $q, int $id): Response
+    {
+        $accountId = $x->requireAccountId();
+        $row = $x->c->statuses()->findScheduled($id, $accountId) ?? throw new ApiError(404, 'Record not found.');
+        $when = trim($q->str('scheduled_at'));
+        if ($when === '') {
+            throw new ApiError(422, 'scheduled_at is required.');
+        }
+        try {
+            $at = new \DateTimeImmutable($when);
+        } catch (\Exception) {
+            throw new ApiError(422, 'Invalid scheduled_at.');
+        }
+        if ($at <= new \DateTimeImmutable('now')) {
+            throw new ApiError(422, 'scheduled_at must be in the future.');
+        }
+        $x->c->statuses()->reschedule($id, $accountId, $at->format('Y-m-d\TH:i:sP'));
+        \Fedijet\Log\Log::info('schedule: rescheduled', ['id' => $id, 'scheduled_at' => $at->format('c')]);
+
+        return Response::json(self::scheduledJson($x, $x->c->statuses()->findScheduled($id, $accountId) ?? $row));
+    }
+
+    private static function scheduledCancel(Ctx $x, int $id): Response
+    {
+        $accountId = $x->requireAccountId();
+        $x->c->statuses()->findScheduled($id, $accountId) ?? throw new ApiError(404, 'Record not found.');
+        $x->c->statuses()->cancelScheduled($id, $accountId);
+        \Fedijet\Log\Log::info('schedule: cancelled', ['id' => $id]);
+
+        return Response::json([]);
     }
 
     private static function editStatus(Ctx $x, Request $q, int $id): Response
