@@ -109,11 +109,9 @@ final class V1
         $r->get('/api/v1/lists', $empty);
         $r->get('/api/v1/bookmarks', fn (Ctx $x, Request $q): Response => self::bookmarks($x, $q));
         $r->get('/api/v1/announcements', $empty);
-        $r->get('/api/v1/followed_tags', $empty);
         $r->get('/api/v1/endorsements', $empty);
         $r->get('/api/v1/blocks', fn (Ctx $x, Request $q): Response => self::hiddenAccountList($x, $q, 'account_blocks'));
         $r->get('/api/v1/mutes', fn (Ctx $x, Request $q): Response => self::hiddenAccountList($x, $q, 'account_mutes'));
-        $r->get('/api/v1/domain_blocks', $empty);
         $r->get('/api/v1/suggestions', $empty);
         $r->get('/api/v1/trends/tags', $empty, auth: false);
         $r->get('/api/v1/trends/statuses', $empty, auth: false);
