@@ -43,6 +43,19 @@ final class V1
         $r->get('/api/v1/accounts/{id}/following', fn (Ctx $x, Request $q, array $p): Response => self::accountList($x, 'following', (int) $p['id']));
         $r->post('/api/v1/accounts/{id}/follow', fn (Ctx $x, Request $q, array $p): Response => self::follow($x, (int) $p['id']));
         $r->post('/api/v1/accounts/{id}/unfollow', fn (Ctx $x, Request $q, array $p): Response => self::follow($x, (int) $p['id'], follow: false));
+        $r->post('/api/v1/accounts/{id}/block', fn (Ctx $x, Request $q, array $p): Response => self::block($x, (int) $p['id'], true));
+        $r->post('/api/v1/accounts/{id}/unblock', fn (Ctx $x, Request $q, array $p): Response => self::block($x, (int) $p['id'], false));
+        $r->post('/api/v1/accounts/{id}/mute', fn (Ctx $x, Request $q, array $p): Response => self::mute($x, (int) $p['id'], true));
+        $r->post('/api/v1/accounts/{id}/unmute', fn (Ctx $x, Request $q, array $p): Response => self::mute($x, (int) $p['id'], false));
+        $r->post('/api/v1/statuses/{id}/bookmark', fn (Ctx $x, Request $q, array $p): Response => self::bookmark($x, (int) $p['id'], true));
+        $r->post('/api/v1/statuses/{id}/unbookmark', fn (Ctx $x, Request $q, array $p): Response => self::bookmark($x, (int) $p['id'], false));
+        $r->post('/api/v1/statuses/{id}/pin', fn (Ctx $x, Request $q, array $p): Response => self::pin($x, (int) $p['id'], true));
+        $r->post('/api/v1/statuses/{id}/unpin', fn (Ctx $x, Request $q, array $p): Response => self::pin($x, (int) $p['id'], false));
+        $r->post('/api/v1/reports', fn (Ctx $x, Request $q): Response => self::report($x, $q));
+        $r->get('/api/v1/follow_requests', fn (Ctx $x): Response => Response::json([]));
+        $r->post('/api/v1/follow_requests/{id}/authorize', fn (Ctx $x): Response => Response::json([]));
+        $r->post('/api/v1/follow_requests/{id}/reject', fn (Ctx $x): Response => Response::json([]));
+        $r->get('/api/v1/timelines/tag/{tag}', fn (Ctx $x, Request $q, array $p): Response => self::timelineTag($x, $q, (string) $p['tag']));
 
         // Statuses
         $r->post('/api/v1/statuses', fn (Ctx $x, Request $q): Response => self::postStatus($x, $q));
@@ -83,12 +96,12 @@ final class V1
         $r->post('/api/v1/conversations/{id}/read', fn (Ctx $x, Request $q, array $p): Response => self::conversationRead($x, (string) $p['id']));
         $r->delete('/api/v1/conversations/{id}', fn (Ctx $x, Request $q, array $p): Response => self::conversationDelete($x, (string) $p['id']));
         $r->get('/api/v1/lists', $empty);
-        $r->get('/api/v1/bookmarks', $empty);
+        $r->get('/api/v1/bookmarks', fn (Ctx $x, Request $q): Response => self::bookmarks($x, $q));
         $r->get('/api/v1/announcements', $empty);
         $r->get('/api/v1/followed_tags', $empty);
         $r->get('/api/v1/endorsements', $empty);
-        $r->get('/api/v1/blocks', $empty);
-        $r->get('/api/v1/mutes', $empty);
+        $r->get('/api/v1/blocks', fn (Ctx $x, Request $q): Response => self::hiddenAccountList($x, $q, 'account_blocks'));
+        $r->get('/api/v1/mutes', fn (Ctx $x, Request $q): Response => self::hiddenAccountList($x, $q, 'account_mutes'));
         $r->get('/api/v1/domain_blocks', $empty);
         $r->get('/api/v1/suggestions', $empty);
         $r->get('/api/v1/trends/tags', $empty);
@@ -296,7 +309,16 @@ final class V1
         $limit = (int) $q->str('limit', '20');
         $maxId = $q->str('max_id') ?: null;
         $excludeReplies = $q->str('exclude_replies') === 'true';
-        $rows = $x->c->statuses()->byAccount($id, $accountId, $maxId, $limit);
+        if (filter_var($q->str('pinned', ''), FILTER_VALIDATE_BOOL)) {
+            $rows = (int) $target['id'] === $accountId
+                ? $x->c->statuses()->pinsOf($accountId)
+                : array_values(array_filter(
+                    $x->c->statuses()->pinsOf((int) $target['id']),
+                    static fn (array $r): bool => in_array($r['visibility'], ['public', 'unlisted'], true)
+                ));
+        } else {
+            $rows = $x->c->statuses()->byAccount($id, $accountId, $maxId, $limit);
+        }
         if ($excludeReplies) {
             $rows = array_values(array_filter($rows, static fn (array $r): bool => $r['in_reply_to_id'] === null));
         }
@@ -447,6 +469,7 @@ final class V1
                 ['t' => $accountId]
             ) !== null,
         ]);
+        $x->c->statuses()->setTags($statusId, \Fedijet\Repo\StatusRepo::extractTags($content));
         // Canonical AP URI for local statuses so remote interactions can map back.
         $cUri = \Fedijet\Fed\Actor::baseUrl($x->c, (int) $x->account['domain_id'])
             . '/users/' . $x->account['username'] . '/statuses/' . $statusId;
@@ -845,7 +868,8 @@ final class V1
             $x->domain['id'],
             $scope,
             $q->str('max_id') ?: null,
-            (int) $q->str('limit', '20')
+            (int) $q->str('limit', '20'),
+            $accountId
         );
 
         return Response::json(array_map(fn (array $r): array => $x->c->serializers()->status($r, $accountId), $rows));
@@ -967,11 +991,140 @@ final class V1
             $statuses = array_map(fn (array $r): array => $x->c->serializers()->status($r, $accountId), $rows);
         }
 
+        $hashtags = [];
+        if ($term !== '' && ($type === '' || $type === 'hashtags')) {
+            $host = $x->domain['host'];
+            $hashtags = array_map(
+                static fn (array $t): array => [
+                    'name' => $t['name'],
+                    'url' => "https://{$host}/tags/" . $t['name'],
+                    'history' => [],
+                    'following' => false,
+                ],
+                $x->c->statuses()->searchTags($term, $limit)
+            );
+        }
+
         return Response::json([
             'accounts' => $accounts,
             'statuses' => $statuses,
-            'hashtags' => [],
+            'hashtags' => $hashtags,
         ]);
+    }
+
+    private static function block(Ctx $x, int $id, bool $block): Response
+    {
+        $accountId = $x->requireAccountId();
+        $target = $x->c->accounts()->find($id) ?? throw new ApiError(404, 'Record not found.');
+        $block
+            ? $x->c->accounts()->block($accountId, (int) $target['id'])
+            : $x->c->accounts()->unblock($accountId, (int) $target['id']);
+
+        return Response::json($x->c->serializers()->relationship($accountId, $target));
+    }
+
+    private static function mute(Ctx $x, int $id, bool $mute): Response
+    {
+        $accountId = $x->requireAccountId();
+        $target = $x->c->accounts()->find($id) ?? throw new ApiError(404, 'Record not found.');
+        $mute
+            ? $x->c->accounts()->mute($accountId, (int) $target['id'])
+            : $x->c->accounts()->unmute($accountId, (int) $target['id']);
+
+        return Response::json($x->c->serializers()->relationship($accountId, $target));
+    }
+
+    private static function hiddenAccountList(Ctx $x, Request $q, string $table): Response
+    {
+        $accountId = $x->requireAccountId();
+        $rows = $x->c->accounts()->accountList($table, $accountId, $q->str('max_id') ?: null, (int) $q->str('limit', '40'));
+
+        return Response::json(array_map(
+            fn (array $r): array => $x->c->serializers()->account($r, $accountId, $x->domain['host']),
+            $rows
+        ));
+    }
+
+    private static function bookmark(Ctx $x, int $id, bool $bookmark): Response
+    {
+        $accountId = $x->requireAccountId();
+        $row = self::resolveOriginal($x, $id);
+        $bookmark
+            ? $x->c->statuses()->bookmark($accountId, (int) $row['id'])
+            : $x->c->statuses()->unbookmark($accountId, (int) $row['id']);
+
+        return Response::json($x->c->serializers()->status($row, $accountId));
+    }
+
+    private static function bookmarks(Ctx $x, Request $q): Response
+    {
+        $accountId = $x->requireAccountId();
+        $rows = $x->c->statuses()->bookmarksOf($accountId, $q->str('max_id') ?: null, (int) $q->str('limit', '20'));
+
+        return Response::json(array_map(fn (array $r): array => $x->c->serializers()->status($r, $accountId), $rows));
+    }
+
+    private static function pin(Ctx $x, int $id, bool $pin): Response
+    {
+        $accountId = $x->requireAccountId();
+        $row = self::resolveOriginal($x, $id);
+        if ((int) $row['account_id'] !== $accountId) {
+            throw new ApiError(422, 'You can only pin your own statuses.');
+        }
+        $pin
+            ? $x->c->statuses()->pin($accountId, (int) $row['id'])
+            : $x->c->statuses()->unpin($accountId, (int) $row['id']);
+
+        return Response::json($x->c->serializers()->status($row, $accountId));
+    }
+
+    private static function timelineTag(Ctx $x, Request $q, string $tag): Response
+    {
+        $accountId = $x->requireAccountId();
+        $rows = $x->c->statuses()->byTag(
+            $tag,
+            $accountId,
+            $q->str('max_id') ?: null,
+            (int) $q->str('limit', '20')
+        );
+
+        return Response::json(array_map(fn (array $r): array => $x->c->serializers()->status($r, $accountId), $rows));
+    }
+
+    private static function report(Ctx $x, Request $q): Response
+    {
+        $accountId = $x->requireAccountId();
+        $target = $x->c->accounts()->find((int) $q->str('account_id'))
+            ?? throw new ApiError(404, 'Record not found.');
+        if ((int) $target['id'] === $accountId) {
+            throw new ApiError(422, 'You cannot report yourself.');
+        }
+        $statusId = null;
+        if ($q->str('status_ids') !== '') {
+            $statusId = (int) $q->str('status_ids');
+        }
+        $comment = mb_substr(trim($q->str('comment')), 0, 1000);
+        \Fedijet\Log\Log::info('report: submitted', [
+            'reporter' => $accountId,
+            'target' => (int) $target['id'],
+            'status' => $statusId,
+            'comment' => $comment,
+        ]);
+        $x->c->db()->execute(
+            'INSERT INTO reports (account_id, target_account_id, status_id, comment, forward, category)
+             VALUES (:a, :t, :s, :c, :f, :cat)',
+            [
+                'a' => $accountId,
+                't' => (int) $target['id'],
+                's' => $statusId,
+                'c' => $comment,
+                'f' => filter_var($q->str('forward', ''), FILTER_VALIDATE_BOOL) && (bool) $target['is_remote'],
+                'cat' => in_array($q->str('category'), ['spam', 'violation', 'legal', 'other'], true) ? $q->str('category') : 'other',
+            ]
+        );
+        $id = (int) $x->c->db()->queryOne('SELECT max(id) FROM reports WHERE account_id = :a', ['a' => $accountId])['max'];
+
+        return Response::json(['id' => (string) $id, 'action_taken' => false]);
     }
 
     private static function notifications(Ctx $x, Request $q): Response

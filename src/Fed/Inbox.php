@@ -249,6 +249,7 @@ final class Inbox
              WHERE id = :i",
             ['u' => $uri, 'p' => isset($note['published']) ? (string) $note['published'] : null, 'i' => $statusId]
         );
+        $c->statuses()->setTags($statusId, \Fedijet\Repo\StatusRepo::extractTags($content, true));
 
         // Mentioned local accounts get the message in their DM timeline for direct notes.
         foreach ($note['tag'] ?? [] as $tag) {

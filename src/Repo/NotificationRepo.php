@@ -36,6 +36,11 @@ final class NotificationRepo
              FROM notifications n
              JOIN accounts oa ON oa.id = n.origin_account_id
              WHERE n.account_id = :a AND oa.disabled = false
+               AND n.origin_account_id NOT IN (
+                    SELECT target_account_id FROM account_blocks WHERE account_id = :a
+                    UNION SELECT account_id FROM account_blocks WHERE target_account_id = :a
+                    UNION SELECT target_account_id FROM account_mutes WHERE account_id = :a
+               )
                {$max}
              ORDER BY n.id DESC
              LIMIT :limit",

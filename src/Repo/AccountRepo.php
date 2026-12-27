@@ -34,6 +34,92 @@ final class AccountRepo
         );
     }
 
+    public function block(int $accountId, int $targetAccountId): void
+    {
+        if ($accountId === $targetAccountId) {
+            return;
+        }
+        $this->db->execute(
+            'INSERT INTO account_blocks (account_id, target_account_id) VALUES (:a, :t) ON CONFLICT DO NOTHING',
+            ['a' => $accountId, 't' => $targetAccountId]
+        );
+        // Blocking severs the follow in both directions.
+        $this->unfollow($accountId, $targetAccountId);
+        $this->unfollow($targetAccountId, $accountId);
+    }
+
+    public function unblock(int $accountId, int $targetAccountId): void
+    {
+        $this->db->execute(
+            'DELETE FROM account_blocks WHERE account_id = :a AND target_account_id = :t',
+            ['a' => $accountId, 't' => $targetAccountId]
+        );
+    }
+
+    public function blocks(int $accountId, int $targetAccountId): bool
+    {
+        return $this->db->queryOne(
+            'SELECT 1 FROM account_blocks WHERE account_id = :a AND target_account_id = :t',
+            ['a' => $accountId, 't' => $targetAccountId]
+        ) !== null;
+    }
+
+    public function blockedBy(int $accountId, int $targetAccountId): bool
+    {
+        return $this->blocks($targetAccountId, $accountId);
+    }
+
+    public function mute(int $accountId, int $targetAccountId): void
+    {
+        if ($accountId === $targetAccountId) {
+            return;
+        }
+        $this->db->execute(
+            'INSERT INTO account_mutes (account_id, target_account_id) VALUES (:a, :t) ON CONFLICT DO NOTHING',
+            ['a' => $accountId, 't' => $targetAccountId]
+        );
+    }
+
+    public function unmute(int $accountId, int $targetAccountId): void
+    {
+        $this->db->execute(
+            'DELETE FROM account_mutes WHERE account_id = :a AND target_account_id = :t',
+            ['a' => $accountId, 't' => $targetAccountId]
+        );
+    }
+
+    public function mutes(int $accountId, int $targetAccountId): bool
+    {
+        return $this->db->queryOne(
+            'SELECT 1 FROM account_mutes WHERE account_id = :a AND target_account_id = :t',
+            ['a' => $accountId, 't' => $targetAccountId]
+        ) !== null;
+    }
+
+    /** @return array<int, array<string, mixed>> accounts blocked or muted by the viewer */
+    public function accountList(string $table, int $accountId, ?string $maxId = null, int $limit = 40): array
+    {
+        $params = ['a' => $accountId, 'limit' => min(max($limit, 1), 80)];
+        $max = '';
+        if ($maxId !== null) {
+            $params['max'] = (int) $maxId;
+            $max = ' AND b.row_num < :max';
+        }
+
+        return $this->db->query(
+            "SELECT a.*, a.username, a.host AS domain_host, b.row_num
+             FROM (
+                 SELECT target_account_id, row_number() OVER (ORDER BY created_at DESC, target_account_id DESC) AS row_num
+                 FROM {$table} WHERE account_id = :a
+             ) b
+             JOIN accounts a ON a.id = b.target_account_id
+             WHERE a.disabled = false {$max}
+             ORDER BY b.row_num
+             LIMIT :limit",
+            $params
+        );
+    }
+
     public function update(int $accountId, string $displayName, string $note, bool $locked, bool $bot): void
     {
         $this->db->execute(

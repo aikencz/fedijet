@@ -147,9 +147,12 @@ final class StatusRepo
      * @param 'local'|'remote'|'mixed' $scope local: this domain's posts only,
      *      remote: posts authored by remote actors, mixed: both
      */
-    public function publicTimeline(int $domainId, string $scope = 'local', ?string $maxId = null, int $limit = 20): array
+    public function publicTimeline(int $domainId, string $scope = 'local', ?string $maxId = null, int $limit = 20, ?int $viewerAccountId = null): array
     {
         $params = ['limit' => min(max($limit, 1), 40)];
+        if ($viewerAccountId !== null) {
+            $params['viewer'] = $viewerAccountId;
+        }
         $domainCond = match ($scope) {
             'local' => 's.domain_id = :d',
             'remote' => 'a.is_remote = true',
@@ -274,6 +277,180 @@ final class StatusRepo
         );
     }
 
+    /**
+     * SQL fragment excluding authors the viewer blocks (either direction)
+     * or mutes. Params :viewer (required when the fragment is used).
+     */
+    private function excludeHidden(?int $viewerAccountId): string
+    {
+        if ($viewerAccountId === null) {
+            return '';
+        }
+
+        return " AND s.account_id NOT IN (
+                    SELECT target_account_id FROM account_blocks WHERE account_id = :viewer
+                    UNION SELECT account_id FROM account_blocks WHERE target_account_id = :viewer
+                    UNION SELECT target_account_id FROM account_mutes WHERE account_id = :viewer
+                )";
+    }
+
+    public function bookmark(int $accountId, int $statusId): void
+    {
+        $this->db->execute(
+            'INSERT INTO bookmarks (account_id, status_id) VALUES (:a, :s) ON CONFLICT DO NOTHING',
+            ['a' => $accountId, 's' => $statusId]
+        );
+    }
+
+    public function unbookmark(int $accountId, int $statusId): void
+    {
+        $this->db->execute(
+            'DELETE FROM bookmarks WHERE account_id = :a AND status_id = :s',
+            ['a' => $accountId, 's' => $statusId]
+        );
+    }
+
+    public function bookmarked(int $accountId, int $statusId): bool
+    {
+        return $this->db->queryOne(
+            'SELECT 1 FROM bookmarks WHERE account_id = :a AND status_id = :s',
+            ['a' => $accountId, 's' => $statusId]
+        ) !== null;
+    }
+
+    /** @return array<int, array<string, mixed>> */
+    public function bookmarksOf(int $accountId, ?string $maxId = null, int $limit = 20): array
+    {
+        $params = ['a' => $accountId, 'limit' => min(max($limit, 1), 40)];
+        $max = '';
+        if ($maxId !== null) {
+            $params['max'] = (int) $maxId;
+            $max = ' AND s.id < (SELECT status_id FROM bookmarks WHERE account_id = :a AND status_id = :max)';
+        }
+
+        return $this->db->query(
+            "SELECT s.*, a.username, a.host AS domain_host
+             FROM bookmarks b
+             JOIN statuses s ON s.id = b.status_id AND s.deleted_at IS NULL
+             JOIN accounts a ON a.id = s.account_id
+             WHERE b.account_id = :a AND a.disabled = false
+               AND (s.reblog_of_id IS NULL OR EXISTS (SELECT 1 FROM statuses o WHERE o.id = s.reblog_of_id AND o.deleted_at IS NULL))
+               {$max}
+             ORDER BY b.created_at DESC
+             LIMIT :limit",
+            $params
+        );
+    }
+
+    public function pin(int $accountId, int $statusId): void
+    {
+        $this->db->execute(
+            'INSERT INTO account_pins (account_id, status_id) VALUES (:a, :s) ON CONFLICT DO NOTHING',
+            ['a' => $accountId, 's' => $statusId]
+        );
+    }
+
+    public function unpin(int $accountId, int $statusId): void
+    {
+        $this->db->execute(
+            'DELETE FROM account_pins WHERE account_id = :a AND status_id = :s',
+            ['a' => $accountId, 's' => $statusId]
+        );
+    }
+
+    public function pinned(int $accountId, int $statusId): bool
+    {
+        return $this->db->queryOne(
+            'SELECT 1 FROM account_pins WHERE account_id = :a AND status_id = :s',
+            ['a' => $accountId, 's' => $statusId]
+        ) !== null;
+    }
+
+    /** @return array<int, array<string, mixed>> */
+    public function pinsOf(int $accountId): array
+    {
+        return $this->db->query(
+            'SELECT s.*, a.username, a.host AS domain_host
+             FROM account_pins p
+             JOIN statuses s ON s.id = p.status_id AND s.deleted_at IS NULL
+             JOIN accounts a ON a.id = s.account_id
+             WHERE p.account_id = :a
+             ORDER BY p.created_at DESC',
+            ['a' => $accountId]
+        );
+    }
+
+    /** @param array<int, string> $tags */
+    public function setTags(int $statusId, array $tags): void
+    {
+        foreach (array_unique(array_map('strtolower', $tags)) as $tag) {
+            if ($tag !== '') {
+                $this->db->execute(
+                    'INSERT INTO status_tags (status_id, tag) VALUES (:s, :t) ON CONFLICT DO NOTHING',
+                    ['s' => $statusId, 't' => mb_substr($tag, 0, 64)]
+                );
+            }
+        }
+    }
+
+    /** Extracts #hashtags from plain text or HTML content. @return array<int, string> */
+    public static function extractTags(string $content, bool $isHtml = false): array
+    {
+        $text = $isHtml ? html_entity_decode(strip_tags($content)) : html_entity_decode($content);
+        preg_match_all('/#([\p{L}\p{N}_]{1,64})/u', $text, $m);
+
+        return $m[1] ?? [];
+    }
+
+    /** @return array<int, array<string, mixed>> */
+    public function byTag(string $tag, ?int $viewerAccountId = null, ?string $maxId = null, int $limit = 20): array
+    {
+        $params = ['t' => mb_strtolower(trim($tag, '#')), 'limit' => min(max($limit, 1), 40)];
+        if ($viewerAccountId !== null) {
+            $params['viewer'] = $viewerAccountId;
+        }
+        $max = '';
+        if ($maxId !== null) {
+            $params['max'] = (int) $maxId;
+            $max = ' AND s.id < :max';
+        }
+
+        return $this->db->query(
+            "SELECT DISTINCT s.*, a.username, a.host AS domain_host
+             FROM status_tags st
+             JOIN statuses s ON s.id = st.status_id AND s.deleted_at IS NULL
+             JOIN accounts a ON a.id = s.account_id
+             WHERE lower(st.tag) = :t AND a.disabled = false
+               AND s.visibility = 'public'
+               {$this->excludeHidden($viewerAccountId)}
+               {$max}
+             ORDER BY s.id DESC
+             LIMIT :limit",
+            $params
+        );
+    }
+
+    /** Popular hashtags matching a search term. @return array<int, array{name: string, count: int}> */
+    public function searchTags(string $term, int $limit = 20): array
+    {
+        $rows = $this->db->query(
+            "SELECT st.tag, count(*) AS uses
+             FROM status_tags st
+             JOIN statuses s ON s.id = st.status_id AND s.deleted_at IS NULL
+             WHERE lower(st.tag) LIKE :p
+             GROUP BY st.tag
+             ORDER BY uses DESC, st.tag
+             LIMIT :limit",
+            ['p' => '%' . mb_strtolower(ltrim($term, '#')) . '%', 'limit' => min(max($limit, 1), 40)]
+        );
+        $out = [];
+        foreach ($rows as $row) {
+            $out[] = ['name' => (string) $row['tag'], 'count' => (int) $row['uses']];
+        }
+
+        return $out;
+    }
+
     public function mentionsAccount(int $statusId, int $accountId): bool
     {
         return $this->db->queryOne(
@@ -285,7 +462,7 @@ final class StatusRepo
     /** @return array<int, array<string, mixed>> */
     public function directTimeline(int $accountId, ?string $maxId = null, int $limit = 20): array
     {
-        $params = ['me' => $accountId, 'limit' => min(max($limit, 1), 40)];
+        $params = ['me' => $accountId, 'limit' => min(max($limit, 1), 40), 'viewer' => $accountId];
         $max = '';
         if ($maxId !== null) {
             $params['max'] = (int) $maxId;
@@ -300,6 +477,7 @@ final class StatusRepo
                AND s.visibility = 'direct'
                AND (s.account_id = :me
                     OR EXISTS (SELECT 1 FROM mentions m WHERE m.status_id = s.id AND m.account_id = :me))
+               {$this->excludeHidden($accountId)}
                {$max}
              ORDER BY s.id DESC
              LIMIT :limit",
