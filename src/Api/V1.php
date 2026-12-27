@@ -25,7 +25,7 @@ final class V1
         $r->post('/api/v1/push/subscription', fn (Ctx $x): Response => self::pushSubscriptionStub());
         $r->delete('/api/v1/push/subscription', fn (Ctx $x): Response => Response::json([]));
         $r->get('/api/v1/instance/peers', fn (): Response => Response::json([]));
-        $r->get('/api/v1/custom_emojis', fn (): Response => Response::json([]));
+        $r->get('/api/v1/custom_emojis', fn (): Response => Response::json([]), auth: false);
         $r->get('/api/v1/filters', fn (Ctx $x): Response => Response::json([]), auth: false);
         $r->post('/api/v1/apps', fn (Ctx $x, Request $q): Response => self::registerApp($c, $q), auth: false);
         $r->post('/oauth/token', fn (Ctx $x, Request $q): Response => self::oauthToken($x, $q), auth: false);
@@ -115,11 +115,11 @@ final class V1
         $r->get('/api/v1/mutes', fn (Ctx $x, Request $q): Response => self::hiddenAccountList($x, $q, 'account_mutes'));
         $r->get('/api/v1/domain_blocks', $empty);
         $r->get('/api/v1/suggestions', $empty);
-        $r->get('/api/v1/trends/tags', $empty);
-        $r->get('/api/v1/trends/statuses', $empty);
-        $r->get('/api/v1/trends/links', $empty);
-        $r->get('/api/v1/instance/activity', $empty);
-        $r->get('/api/v1/instance/rules', $empty);
+        $r->get('/api/v1/trends/tags', $empty, auth: false);
+        $r->get('/api/v1/trends/statuses', $empty, auth: false);
+        $r->get('/api/v1/trends/links', $empty, auth: false);
+        $r->get('/api/v1/instance/activity', $empty, auth: false);
+        $r->get('/api/v1/instance/rules', $empty, auth: false);
         $r->get('/api/v1/markers', fn (Ctx $x): Response => Response::json((object) []));
         $r->post('/api/v1/markers', fn (Ctx $x): Response => Response::json((object) []));
     }
