@@ -132,9 +132,15 @@ final class StatusRepo
                     s.account_id = :me2
                     OR s.visibility IN ('public', 'unlisted')
                     OR (s.visibility = 'private'
-                        AND s.account_id IN (SELECT target_account_id FROM follows WHERE account_id = :me2))
+                        AND s.account_id IN (SELECT target_account_id FROM follows WHERE account_id = :me2 AND pending = false))
                     OR (s.visibility = 'direct'
                         AND EXISTS (SELECT 1 FROM mentions m WHERE m.status_id = s.id AND m.account_id = :me2))
+               )
+               AND s.account_id NOT IN (
+                    SELECT target_account_id FROM account_blocks WHERE account_id = :me2
+                    UNION SELECT account_id FROM account_blocks WHERE target_account_id = :me2
+                    UNION SELECT target_account_id FROM account_mutes WHERE account_id = :me2
+                    UNION SELECT id FROM accounts WHERE host IN (SELECT domain FROM domain_blocks WHERE account_id = :me2)
                )
              ORDER BY s.id DESC
              LIMIT :limit",
@@ -174,6 +180,7 @@ final class StatusRepo
                AND s.visibility IN ('public', 'unlisted')
                AND (s.reblog_of_id IS NULL OR EXISTS (SELECT 1 FROM statuses o WHERE o.id = s.reblog_of_id AND o.deleted_at IS NULL))
                AND {$domainCond}
+               {$this->excludeHidden($viewerAccountId)}
              ORDER BY s.id DESC
              LIMIT :limit",
             $params
@@ -291,6 +298,7 @@ final class StatusRepo
                     SELECT target_account_id FROM account_blocks WHERE account_id = :viewer
                     UNION SELECT account_id FROM account_blocks WHERE target_account_id = :viewer
                     UNION SELECT target_account_id FROM account_mutes WHERE account_id = :viewer
+                    UNION SELECT id FROM accounts WHERE host IN (SELECT domain FROM domain_blocks WHERE account_id = :viewer)
                 )";
     }
 
@@ -446,6 +454,91 @@ final class StatusRepo
         $out = [];
         foreach ($rows as $row) {
             $out[] = ['name' => (string) $row['tag'], 'count' => (int) $row['uses']];
+        }
+
+        return $out;
+    }
+
+    /** @param array<int, string> $tags */
+    public function updateStatus(int $statusId, string $content, string $spoilerText, bool $sensitive, array $tags): void
+    {
+        $this->db->execute(
+            'UPDATE statuses SET content = :c, spoiler_text = :s, sensitive = :n, edited_at = now()
+             WHERE id = :i',
+            ['c' => $content, 's' => $spoilerText, 'n' => $sensitive, 'i' => $statusId]
+        );
+        $this->db->execute('DELETE FROM status_tags WHERE status_id = :i', ['i' => $statusId]);
+        $this->setTags($statusId, $tags);
+    }
+
+    public function followTag(int $accountId, string $tag): void
+    {
+        $this->db->execute(
+            'INSERT INTO tag_follows (account_id, tag) VALUES (:a, :t) ON CONFLICT DO NOTHING',
+            ['a' => $accountId, 't' => mb_strtolower(mb_substr(trim($tag, '#'), 0, 64))]
+        );
+    }
+
+    public function unfollowTag(int $accountId, string $tag): void
+    {
+        $this->db->execute(
+            'DELETE FROM tag_follows WHERE account_id = :a AND tag = :t',
+            ['a' => $accountId, 't' => mb_strtolower(trim($tag, '#'))]
+        );
+    }
+
+    public function followsTag(int $accountId, string $tag): bool
+    {
+        return $this->db->queryOne(
+            'SELECT 1 FROM tag_follows WHERE account_id = :a AND tag = :t',
+            ['a' => $accountId, 't' => mb_strtolower(trim($tag, '#'))]
+        ) !== null;
+    }
+
+    /** @return array<int, string> */
+    public function followedTags(int $accountId): array
+    {
+        return array_map(
+            static fn (array $r): string => (string) $r['tag'],
+            $this->db->query('SELECT tag FROM tag_follows WHERE account_id = :a ORDER BY created_at DESC', ['a' => $accountId])
+        );
+    }
+
+    public function addFeaturedTag(int $accountId, string $tag): int
+    {
+        $tag = mb_strtolower(mb_substr(trim($tag, '#'), 0, 64));
+        if ($tag === '') {
+            throw new \InvalidArgumentException('Tag name is required.');
+        }
+        $this->db->execute(
+            'INSERT INTO featured_tags (account_id, tag) VALUES (:a, :t) ON CONFLICT (account_id, tag) DO NOTHING',
+            ['a' => $accountId, 't' => $tag]
+        );
+
+        return (int) $this->db->queryOne('SELECT id FROM featured_tags WHERE account_id = :a AND tag = :t', ['a' => $accountId, 't' => $tag])['id'];
+    }
+
+    public function removeFeaturedTag(int $accountId, int $featuredTagId): void
+    {
+        $this->db->execute(
+            'DELETE FROM featured_tags WHERE id = :i AND account_id = :a',
+            ['i' => $featuredTagId, 'a' => $accountId]
+        );
+    }
+
+    /** @return array<int, array{id: int, tag: string, statuses_count: int}> */
+    public function featuredTagsOf(int $accountId): array
+    {
+        $rows = $this->db->query(
+            'SELECT f.id, f.tag,
+                    (SELECT count(*) FROM status_tags st JOIN statuses s ON s.id = st.status_id
+                     WHERE lower(st.tag) = f.tag AND s.account_id = :a AND s.deleted_at IS NULL) AS uses
+             FROM featured_tags f WHERE f.account_id = :a ORDER BY f.created_at DESC',
+            ['a' => $accountId]
+        );
+        $out = [];
+        foreach ($rows as $row) {
+            $out[] = ['id' => (int) $row['id'], 'tag' => (string) $row['tag'], 'statuses_count' => (int) $row['uses']];
         }
 
         return $out;

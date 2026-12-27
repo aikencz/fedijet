@@ -106,6 +106,7 @@ final class Inbox
             'Accept' => self::handleAccept($c, $activity),
             'Reject' => self::handleReject($c, $activity),
             'Create' => self::handleCreate($c, $activity, $actorRow),
+            'Update' => self::handleUpdate($c, $activity, $actorRow),
             'Delete' => self::handleDelete($c, $activity, $actorRow),
             'Like' => self::handleLike($c, $activity, $actorRow, false),
             'Announce' => self::handleAnnounce($c, $activity, $actorRow, false),
@@ -270,6 +271,38 @@ final class Inbox
                 }
             }
         }
+
+        return 202;
+    }
+
+    /**
+     * Update(Note): replace the content of an already ingested remote status.
+     * @param array<string, mixed> $activity @param array<string, mixed> $actorRow
+     */
+    private static function handleUpdate(Container $c, array $activity, array $actorRow): int
+    {
+        $note = $activity['object'] ?? null;
+        if (!is_array($note) || ($note['type'] ?? '') !== 'Note') {
+            return 202;
+        }
+        if ((string) ($activity['actor'] ?? '') !== (string) $actorRow['uri']) {
+            return 401;
+        }
+        $uri = (string) ($note['id'] ?? '');
+        $status = $c->db()->queryOne('SELECT id, account_id FROM statuses WHERE uri = :u', ['u' => $uri]);
+        if ($status === null || (int) $status['account_id'] !== (int) $actorRow['id']) {
+            \Fedijet\Log\Log::debug('inbox: Update for unknown status', ['uri' => $uri]);
+
+            return 202;
+        }
+        \Fedijet\Log\Log::info('inbox: updating federated status', ['uri' => $uri]);
+        $c->statuses()->updateStatus(
+            (int) $status['id'],
+            (string) ($note['content'] ?? ''),
+            (string) ($note['summary'] ?? ''),
+            (bool) ($note['sensitive'] ?? false),
+            \Fedijet\Repo\StatusRepo::extractTags((string) ($note['content'] ?? ''), true)
+        );
 
         return 202;
     }

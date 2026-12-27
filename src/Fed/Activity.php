@@ -122,6 +122,30 @@ final class Activity
     }
 
     /** @return array<string, mixed> */
+    public static function updateActivity(Container $c, array $statusRow): array
+    {
+        $account = $c->accounts()->find((int) $statusRow['account_id']);
+        $actorUri = self::actorUri($c, $account);
+        $base = ($account['is_remote'] ?? false) ? '' : \Fedijet\Fed\Actor::baseUrl($c, (int) ($account['domain_id'] ?? 0));
+        $statusUri = $statusRow['uri'] !== null && $statusRow['uri'] !== ''
+            ? (string) $statusRow['uri']
+            : $base . '/users/' . $account['username'] . '/statuses/' . $statusRow['id'];
+        [$to, $cc] = self::addressing($c, $statusRow, $actorUri);
+
+        return [
+            '@context' => 'https://www.w3.org/ns/activitystreams',
+            'id' => $statusUri . '#updates/' . bin2hex(random_bytes(8)),
+            'type' => 'Update',
+            'actor' => $actorUri,
+            'to' => $to,
+            'cc' => $cc,
+            'object' => self::noteObject($c, $statusRow, $statusUri) + [
+                'updated' => (new \DateTimeImmutable('now'))->format('Y-m-d\TH:i:s\Z'),
+            ],
+        ];
+    }
+
+    /** @return array<string, mixed> */
     public static function followActivity(string $actorUri, string $objectUri, string $apId): array
     {
         return [

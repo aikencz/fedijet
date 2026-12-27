@@ -56,6 +56,17 @@ final class V1
         $r->post('/api/v1/follow_requests/{id}/authorize', fn (Ctx $x): Response => Response::json([]));
         $r->post('/api/v1/follow_requests/{id}/reject', fn (Ctx $x): Response => Response::json([]));
         $r->get('/api/v1/timelines/tag/{tag}', fn (Ctx $x, Request $q, array $p): Response => self::timelineTag($x, $q, (string) $p['tag']));
+        $r->put('/api/v1/statuses/{id}', fn (Ctx $x, Request $q, array $p): Response => self::editStatus($x, $q, (int) $p['id']));
+        $r->get('/api/v1/domain_blocks', fn (Ctx $x): Response => self::domainBlocks($x));
+        $r->post('/api/v1/domain_blocks', fn (Ctx $x, Request $q): Response => self::domainBlock($x, $q, true));
+        $r->delete('/api/v1/domain_blocks', fn (Ctx $x, Request $q): Response => self::domainBlock($x, $q, false));
+        $r->get('/api/v1/followed_tags', fn (Ctx $x): Response => self::followedTags($x));
+        $r->post('/api/v1/tags/{name}/follow', fn (Ctx $x, Request $q, array $p): Response => self::tagFollow($x, (string) $p['name'], true));
+        $r->post('/api/v1/tags/{name}/unfollow', fn (Ctx $x, Request $q, array $p): Response => self::tagFollow($x, (string) $p['name'], false));
+        $r->get('/api/v1/accounts/{id}/featured_tags', fn (Ctx $x, Request $q, array $p): Response => self::featuredTags($x, (int) $p['id']));
+        $r->get('/api/v1/featured_tags', fn (Ctx $x): Response => self::featuredTags($x, null));
+        $r->post('/api/v1/featured_tags', fn (Ctx $x, Request $q): Response => self::addFeaturedTag($x, $q));
+        $r->delete('/api/v1/featured_tags/{id}', fn (Ctx $x, Request $q, array $p): Response => self::removeFeaturedTag($x, (int) $p['id']));
 
         // Statuses
         $r->post('/api/v1/statuses', fn (Ctx $x, Request $q): Response => self::postStatus($x, $q));
@@ -1076,6 +1087,154 @@ final class V1
             : $x->c->statuses()->unpin($accountId, (int) $row['id']);
 
         return Response::json($x->c->serializers()->status($row, $accountId));
+    }
+
+    private static function editStatus(Ctx $x, Request $q, int $id): Response
+    {
+        $accountId = $x->requireAccountId();
+        $user = $x->requireUser();
+        $row = $x->c->statuses()->find($id) ?? throw new ApiError(404, 'Record not found.');
+        if ((int) $row['account_id'] !== $accountId) {
+            throw new ApiError(403, 'You can only edit your own statuses.');
+        }
+        if ((bool) ($row['reblog_of_id'] !== null)) {
+            throw new ApiError(422, 'Boosts cannot be edited.');
+        }
+        $content = trim($q->str('status'));
+        $mediaIds = $q->input('media_ids');
+        if ($content === '' && ($mediaIds === null || $mediaIds === [])) {
+            throw new ApiError(422, 'Cannot save an empty status.');
+        }
+        $x->c->statuses()->updateStatus(
+            $id,
+            $content,
+            $q->str('spoiler_text'),
+            filter_var($q->str('sensitive', ''), FILTER_VALIDATE_BOOL) ?: false,
+            \Fedijet\Repo\StatusRepo::extractTags($content)
+        );
+        $updated = $x->c->statuses()->find($id) ?? throw new ApiError(500, 'Could not update status.');
+        $base = \Fedijet\Fed\Actor::baseUrl($x->c, (int) $x->account['domain_id']);
+        $cUri = $row['uri'] !== null && $row['uri'] !== '' ? (string) $row['uri']
+            : $base . '/users/' . $x->account['username'] . '/statuses/' . $id;
+        $updated['uri'] = $cUri;
+        if (in_array($updated['visibility'], ['public', 'unlisted'], true)) {
+            \Fedijet\Fed\Deliver::toFollowers($x->c, \Fedijet\Fed\Activity::updateActivity($x->c, $updated), $user, $accountId);
+        } elseif ($updated['visibility'] === 'direct') {
+            foreach ($x->c->statuses()->mentionsFor($id) as $mention) {
+                \Fedijet\Fed\Deliver::toActorInbox($x->c, \Fedijet\Fed\Activity::updateActivity($x->c, $updated), $user, $mention['account_id']);
+            }
+        }
+        \Fedijet\Log\Log::info('status: edited', ['id' => $id, 'author' => $x->account['username']]);
+
+        return Response::json($x->c->serializers()->status($updated, $accountId));
+    }
+
+    private static function domainBlocks(Ctx $x): Response
+    {
+        return Response::json($x->c->accounts()->domainBlocks($x->requireAccountId()));
+    }
+
+    private static function domainBlock(Ctx $x, Request $q, bool $block): Response
+    {
+        $accountId = $x->requireAccountId();
+        $domain = strtolower(trim($q->str('domain')));
+        if ($domain === '') {
+            throw new ApiError(422, 'domain is required.');
+        }
+        $block
+            ? $x->c->accounts()->domainBlock($accountId, $domain)
+            : $x->c->accounts()->domainUnblock($accountId, $domain);
+
+        return Response::json([]);
+    }
+
+    private static function followedTags(Ctx $x): Response
+    {
+        $accountId = $x->requireAccountId();
+        $host = $x->domain['host'];
+
+        return Response::json(array_map(
+            static fn (string $tag): array => [
+                'name' => $tag,
+                'url' => "https://{$host}/tags/{$tag}",
+                'history' => [],
+                'following' => true,
+            ],
+            $x->c->statuses()->followedTags($accountId)
+        ));
+    }
+
+    private static function tagFollow(Ctx $x, string $name, bool $follow): Response
+    {
+        $accountId = $x->requireAccountId();
+        $tag = trim($name, '#');
+        if ($tag === '') {
+            throw new ApiError(422, 'Invalid tag name.');
+        }
+        $follow
+            ? $x->c->statuses()->followTag($accountId, $tag)
+            : $x->c->statuses()->unfollowTag($accountId, $tag);
+        $host = $x->domain['host'];
+
+        return Response::json([
+            'name' => mb_strtolower($tag),
+            'url' => "https://{$host}/tags/" . mb_strtolower($tag),
+            'history' => [],
+            'following' => $follow,
+        ]);
+    }
+
+    /** @return array<int, array<string, mixed>> */
+    private static function featuredTagList(Ctx $x, int $accountId): array
+    {
+        $host = $x->domain['host'];
+
+        return array_map(
+            static fn (array $t): array => [
+                'id' => (string) $t['id'],
+                'name' => $t['tag'],
+                'url' => "https://{$host}/@{$x->account['username']}/tagged/{$t['tag']}",
+                'statuses_count' => $t['statuses_count'],
+                'last_status_at' => null,
+            ],
+            $x->c->statuses()->featuredTagsOf($accountId)
+        );
+    }
+
+    private static function featuredTags(Ctx $x, ?int $id): Response
+    {
+        $accountId = $x->requireAccountId();
+        $targetId = $id ?? $accountId;
+        $x->c->accounts()->find($targetId) ?? throw new ApiError(404, 'Record not found.');
+
+        return Response::json(self::featuredTagList($x, $targetId));
+    }
+
+    private static function addFeaturedTag(Ctx $x, Request $q): Response
+    {
+        $accountId = $x->requireAccountId();
+        $name = trim($q->str('name'), '#');
+        if ($name === '') {
+            throw new ApiError(422, 'name is required.');
+        }
+        $id = $x->c->statuses()->addFeaturedTag($accountId, $name);
+        $host = $x->domain['host'];
+
+        return Response::json([
+            'id' => (string) $id,
+            'name' => mb_strtolower($name),
+            'url' => "https://{$host}/@{$x->account['username']}/tagged/" . mb_strtolower($name),
+            'statuses_count' => 0,
+            'last_status_at' => null,
+        ]);
+    }
+
+    private static function removeFeaturedTag(Ctx $x, int $id): Response
+    {
+        $accountId = $x->requireAccountId();
+        $x->c->statuses()->removeFeaturedTag($accountId, $id);
+
+        return Response::json([]);
     }
 
     private static function timelineTag(Ctx $x, Request $q, string $tag): Response

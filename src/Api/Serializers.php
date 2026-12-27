@@ -161,6 +161,7 @@ final class Serializers
             'muted' => false,
             'bookmarked' => $this->statuses->bookmarked($viewerAccountId, $id),
             'pinned' => $this->statuses->pinned($viewerAccountId, $id),
+            'edited_at' => $statusRow['edited_at'] === null ? null : $this->date((string) $statusRow['edited_at']),
             'content' => $content,
             'filtered' => [],
             'reblog' => null,

@@ -120,6 +120,35 @@ final class AccountRepo
         );
     }
 
+    public function domainBlock(int $accountId, string $domain): void
+    {
+        $domain = strtolower(trim($domain));
+        if ($domain === '') {
+            throw new \InvalidArgumentException('Domain is required.');
+        }
+        $this->db->execute(
+            'INSERT INTO domain_blocks (account_id, domain) VALUES (:a, :d) ON CONFLICT DO NOTHING',
+            ['a' => $accountId, 'd' => $domain]
+        );
+    }
+
+    public function domainUnblock(int $accountId, string $domain): void
+    {
+        $this->db->execute(
+            'DELETE FROM domain_blocks WHERE account_id = :a AND domain = :d',
+            ['a' => $accountId, 'd' => strtolower(trim($domain))]
+        );
+    }
+
+    /** @return array<int, string> */
+    public function domainBlocks(int $accountId): array
+    {
+        return array_map(
+            static fn (array $r): string => (string) $r['domain'],
+            $this->db->query('SELECT domain FROM domain_blocks WHERE account_id = :a ORDER BY created_at DESC', ['a' => $accountId])
+        );
+    }
+
     public function update(int $accountId, string $displayName, string $note, bool $locked, bool $bot): void
     {
         $this->db->execute(
