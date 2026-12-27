@@ -120,10 +120,11 @@ final class Remote
      * Fetches an actor document and upserts the remote account row.
      * @return array<string, mixed>|null the account row
      */
-    public static function fetchActor(Container $c, string $uri, ?string $host = null, ?array $asUser = null): ?array
+    public static function fetchActor(Container $c, string $uri, ?string $host = null, ?array $asUser = null, ?int &$status = null): ?array
     {
         \Fedijet\Log\Log::debug('actor: fetching', ['uri' => $uri]);
         $res = self::getWithSignedRetry($c, $uri, ['Accept' => 'application/activity+json, application/ld+json'], $asUser);
+        $status = (int) $res['status'];
         if ($res['status'] !== 200) {
             \Fedijet\Log\Log::warning('actor: fetch failed', ['uri' => $uri, 'status' => $res['status']]);
 

@@ -54,13 +54,16 @@ final class Inbox
         }
         $keyId = preg_replace('/#.*$/', '', $keyId) ?? $keyId;
         $keyAccount = null;
+        $keyFetchStatus = 0;
         $ok = Sign::verifyHeader(
             $signatureHeader,
             $method,
             $pathAndQuery,
             $requestHeaders + ['host' => $host],
-            function (string $keyId) use ($c, $targetUser, &$keyAccount): ?string {
-                $actor = Remote::fetchActor($c, $keyId, null, $targetUser);
+            function (string $keyId) use ($c, $targetUser, &$keyAccount, &$keyFetchStatus): ?string {
+                $status = 0;
+                $actor = Remote::fetchActor($c, $keyId, null, $targetUser, $status);
+                $keyFetchStatus = $status;
                 if ($actor === null) {
                     return null;
                 }
@@ -70,6 +73,25 @@ final class Inbox
             }
         );
         if (!$ok) {
+            // A self-Delete for an account whose origin server answers 410
+            // Gone cannot be signature-verified (the key no longer exists),
+            // but the origin has confirmed the account is gone. Accept it.
+            $objectUri = is_array($activity['object']) ? (string) ($activity['object']['id'] ?? '') : (string) $activity['object'];
+            $objectUri = preg_replace('/#.*$/', '', $objectUri) ?? $objectUri;
+            $actorUri = preg_replace('/#.*$/', '', (string) ($activity['actor'] ?? '')) ?? '';
+            if ((string) $activity['type'] === 'Delete' && $objectUri === $actorUri && $keyFetchStatus === 410) {
+                \Fedijet\Log\Log::info('inbox: accepting Delete for gone actor (origin 410)', ['actor' => $actorUri]);
+                $local = $c->db()->queryOne(
+                    'SELECT a.*, a.username, a.host AS domain_host FROM accounts a WHERE a.uri = :u',
+                    ['u' => $actorUri]
+                );
+                if ($local !== null) {
+                    self::handleDelete($c, $activity, $local);
+                    \Fedijet\Log\Log::info('inbox: Delete processed', ['actor' => $actorUri, 'result' => 202]);
+                }
+
+                return 202;
+            }
             \Fedijet\Log\Log::warning('inbox: rejected - HTTP signature verification failed', [
                 'keyId' => $keyId,
                 'activity' => (string) $activity['type'],
@@ -323,7 +345,16 @@ final class Inbox
             return 202;
         }
 
-        // Actor deletion: hide everything from them.
+        // Actor deletion: remove their content and follows, hide the account.
+        \Fedijet\Log\Log::info('inbox: account deleted remotely', ['actor' => (string) $actorRow['uri']]);
+        $c->db()->execute(
+            'UPDATE statuses SET deleted_at = now() WHERE account_id = :i AND deleted_at IS NULL',
+            ['i' => (int) $actorRow['id']]
+        );
+        $c->db()->execute(
+            'DELETE FROM follows WHERE account_id = :i OR target_account_id = :i',
+            ['i' => (int) $actorRow['id']]
+        );
         $c->db()->execute('UPDATE accounts SET disabled = true WHERE id = :i', ['i' => (int) $actorRow['id']]);
 
         return 202;
