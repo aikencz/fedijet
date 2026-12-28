@@ -70,7 +70,7 @@ final class Container
 
     public function serializers(): Api\Serializers
     {
-        return $this->get(Api\Serializers::class, fn (): Api\Serializers => new Api\Serializers($this->accounts(), $this->media(), $this->statuses(), $this->domains(), $this->emojis()));
+        return $this->get(Api\Serializers::class, fn (): Api\Serializers => new Api\Serializers($this->db(), $this->accounts(), $this->media(), $this->statuses(), $this->domains(), $this->emojis()));
     }
 
     /**

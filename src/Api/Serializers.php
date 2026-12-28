@@ -15,6 +15,7 @@ use Fedijet\Repo\StatusRepo;
 final class Serializers
 {
     public function __construct(
+        private readonly \Fedijet\Db\Connection $db,
         private readonly AccountRepo $accounts,
         private readonly MediaRepo $media,
         private readonly StatusRepo $statuses,
@@ -183,7 +184,7 @@ final class Serializers
             'visibility' => (string) $statusRow['visibility'],
             'language' => $statusRow['language'],
             'uri' => $statusUri,
-            'url' => $statusUri,
+            'url' => $this->webUrl($statusRow, $id),
             'replies_count' => count($replies),
             'reblogs_count' => count($reblogs),
             'favourites_count' => $favCount,
@@ -193,6 +194,8 @@ final class Serializers
             'bookmarked' => $this->statuses->bookmarked($viewerAccountId, $id),
             'pinned' => $this->statuses->pinned($viewerAccountId, $id),
             'edited_at' => $statusRow['edited_at'] === null ? null : $this->date((string) $statusRow['edited_at']),
+            'quote_id' => ($quoted = $this->quotedStatus($statusRow)) === null ? null : (string) (int) $quoted['id'],
+            'quote' => $quoted === null ? null : $this->status($quoted, $viewerAccountId),
             'content' => $content,
             'filtered' => [],
             'reblog' => null,
@@ -317,6 +320,44 @@ final class Serializers
             'permissions' => $role === 'user' ? '0' : '1048575',
             'highlighted' => $role !== 'user',
         ];
+    }
+
+    /** Mastodon web-URL shape (https://host/@user/id) used for quoting. */
+    private function webUrl(array $statusRow, int $id): string
+    {
+        $host = (string) ($statusRow['domain_host'] ?? $statusRow['host'] ?? '');
+
+        return 'https://' . $host . '/@' . (string) $statusRow['username'] . '/' . $id;
+    }
+
+    /**
+     * Finds the quoted status when the content links to one: the local
+     * web shape (https://host/@user/id) or an AP status URI we know.
+     * @return array<string, mixed>|null
+     */
+    private function quotedStatus(array $statusRow): ?array
+    {
+        $content = (string) $statusRow['content'];
+        if (!str_contains($content, 'http')) {
+            return null;
+        }
+        $host = preg_quote((string) ($statusRow['domain_host'] ?? ''), '#');
+        // Local web shape: https://host/@user/id
+        if (preg_match('#https?://' . $host . '/@([a-zA-Z0-9_]+)/([0-9]+)#', $content, $m) === 1) {
+            $quoted = $this->statuses->find((int) $m[2]);
+
+            return $quoted !== null && $quoted['username'] === $m[1] ? $quoted : null;
+        }
+        // AP shape: resolve any known status URI linked in the content.
+        if (preg_match_all('#https?://[^\s<>"\']+#', $content, $urls)) {
+            foreach ($urls[0] as $url) {
+                $row = $this->db->queryOne('SELECT s.*, a.username, a.host AS domain_host FROM statuses s JOIN accounts a ON a.id = s.account_id WHERE s.uri = :u AND s.deleted_at IS NULL', ['u' => $url]);
+
+                return $row;
+            }
+        }
+
+        return null;
     }
 
     private function htmlContent(string $content): string

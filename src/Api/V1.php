@@ -32,6 +32,8 @@ final class V1
         $r->post('/oauth/revoke', fn (Ctx $x, Request $q): Response => self::oauthRevoke($x, $q), auth: false);
         OAuthorize::routes($r);
         $r->get('/media/{id}', fn (Ctx $x, Request $q, array $p): Response => self::mediaBinary($x, $p), auth: false);
+        $r->get('/@{username}/{id}', fn (Ctx $x, Request $q, array $p): Response => self::webStatus($x, $p), auth: false);
+        $r->get('/@{username}', fn (Ctx $x, Request $q, array $p): Response => self::webProfile($x, $p), auth: false);
 
         // Accounts
         $r->get('/api/v1/accounts/verify_credentials', fn (Ctx $x): Response => self::verifyCredentials($x));
@@ -452,6 +454,18 @@ final class V1
         if ($replyToId !== '') {
             $parent = self::resolveOriginal($x, (int) $replyToId);
             $inReplyTo = (int) $parent['id'];
+        }
+        // Native quote (Mastodon 4.4+): quote_id links the quoted status.
+        $quoteId = $q->str('quote_id');
+        if ($quoteId !== '') {
+            $quoted = $x->c->statuses()->find((int) $quoteId);
+            if ($quoted === null) {
+                throw new ApiError(404, 'Quoted status not found.');
+            }
+            $quoteUrl = 'https://' . (string) ($quoted['domain_host'] ?? '') . '/@' . $quoted['username'] . '/' . (int) $quoted['id'];
+            if (!str_contains($content, $quoteUrl)) {
+                $content = trim($content . ' ' . $quoteUrl);
+            }
         }
         // Direct messages are routed by @mentions; store them so the
         // recipient sees the message in their DM timeline/conversations.
@@ -1569,6 +1583,48 @@ final class V1
         $x->c->notifications()->dismiss($x->requireAccountId(), $id);
 
         return Response::json([]);
+    }
+
+    private static function webPage(string $title, string $body, ?string $apLink = null): Response
+    {
+        $alt = $apLink === null ? '' : '<link rel="alternate" type="application/activity+json" href="' . htmlspecialchars($apLink, ENT_QUOTES, 'UTF-8') . '">';
+        $html = '<!doctype html><html lang="en"><head><meta charset="utf-8">'
+            . '<meta name="viewport" content="width=device-width, initial-scale=1">'
+            . $alt . '<title>' . htmlspecialchars($title, ENT_QUOTES, 'UTF-8') . '</title></head>'
+            . '<body>' . $body . '</body></html>';
+
+        return new Response(200, $html, ['Content-Type' => 'text/html; charset=utf-8']);
+    }
+
+    private static function webStatus(Ctx $x, array $p): Response
+    {
+        $status = $x->c->statuses()->find((int) $p['id']);
+        if ($status === null || $status['username'] !== $p['username']) {
+            return new Response(404, '<!doctype html><meta charset="utf-8"><title>Not found</title><p>Record not found.</p>', ['Content-Type' => 'text/html; charset=utf-8']);
+        }
+        $text = (bool) ($status['content_is_html'] ?? false)
+            ? strip_tags((string) $status['content'])
+            : (string) $status['content'];
+        $apUri = (string) ($status['uri'] ?? '');
+
+        return self::webPage(
+            '@' . $status['username'] . ': ' . mb_substr($text, 0, 60),
+            '<article><header><strong>@' . htmlspecialchars($status['username'], ENT_QUOTES, 'UTF-8') . '</strong></header>'
+            . '<p>' . htmlspecialchars($text, ENT_QUOTES, 'UTF-8') . '</p></article>',
+            $apUri !== '' ? $apUri : null
+        );
+    }
+
+    private static function webProfile(Ctx $x, array $p): Response
+    {
+        $user = $x->c->users()->findByUsername($x->domain['id'], $p['username']);
+        $account = $user === null ? null : $x->c->accounts()->findByUserId((int) $user['id']);
+
+        return self::webPage(
+            '@' . $p['username'] . '@' . $x->domain['host'],
+            '<article><h1>@' . htmlspecialchars($p['username'], ENT_QUOTES, 'UTF-8') . '</h1>'
+            . '<p>' . htmlspecialchars((string) ($account['note'] ?? 'Profile'), ENT_QUOTES, 'UTF-8') . '</p></article>'
+        );
     }
 
     private static function statusMaxChars(Ctx $x): int
