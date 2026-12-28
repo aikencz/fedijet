@@ -159,7 +159,7 @@ final class V1
             'languages' => ['en'],
             'registrations' => ['enabled' => false, 'approval_required' => false],
             'configuration' => [
-                'statuses' => ['max_characters' => 5000, 'max_media_attachments' => 4],
+                'statuses' => ['max_characters' => self::statusMaxChars($x), 'max_media_attachments' => 4],
                 'media_attachments' => ['supported_mime_types' => ['image/jpeg', 'image/png', 'image/gif', 'image/webp', 'video/mp4', 'audio/mpeg'], 'image_size_limit' => 16777216],
             ],
             'contact' => ['email' => '', 'account' => null],
@@ -437,6 +437,10 @@ final class V1
         $mediaIds = is_array($mediaIds) ? $mediaIds : ($mediaIds !== null ? [$mediaIds] : []);
         if ($content === '' && $mediaIds === []) {
             throw new ApiError(422, 'Cannot post an empty status.');
+        }
+        $maxChars = self::statusMaxChars($x);
+        if (mb_strlen($content) > $maxChars) {
+            throw new ApiError(422, "Status is too long: " . mb_strlen($content) . " characters (limit {$maxChars}).");
         }
         $visibility = $q->str('visibility', 'public');
         if (!in_array($visibility, ['public', 'unlisted', 'private', 'direct'], true)) {
@@ -1174,6 +1178,10 @@ final class V1
         if ($content === '' && ($mediaIds === null || $mediaIds === [])) {
             throw new ApiError(422, 'Cannot save an empty status.');
         }
+        $maxChars = self::statusMaxChars($x);
+        if (mb_strlen($content) > $maxChars) {
+            throw new ApiError(422, "Status is too long: " . mb_strlen($content) . " characters (limit {$maxChars}).");
+        }
         $x->c->statuses()->updateStatus(
             $id,
             $content,
@@ -1563,6 +1571,13 @@ final class V1
         return Response::json([]);
     }
 
+    private static function statusMaxChars(Ctx $x): int
+    {
+        $max = $x->c->domains()->getSetting(null, 'status.max_chars', 500);
+
+        return max(1, min((int) (is_numeric($max) ? $max : 500), 10000));
+    }
+
     private static function pushSubscriptionStub(): Response
     {
         // Fedilab registers a push subscription on login; we accept it and
@@ -1594,7 +1609,7 @@ final class V1
                 'urls' => [],
                 'accounts' => ['max_featured_tags' => 10],
                 'statuses' => [
-                    'max_characters' => 5000,
+                    'max_characters' => self::statusMaxChars($x),
                     'max_media_attachments' => 4,
                     'characters_reserved_per_url' => 23,
                 ],

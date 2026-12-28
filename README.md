@@ -74,6 +74,16 @@ php bin/console config:set log.path '"/var/log/fedijet.log"'
 The log directory must be writable by the PHP-FPM user. Log writes never
 break request handling.
 
+## Status length limit
+
+The global setting `status.max_chars` (default 500) caps status length;
+clients read it from the instance metadata (`configuration.statuses.
+max_characters`):
+
+```bash
+php bin/console config:set status.max_chars '5000'
+```
+
 ## Scheduled statuses
 
 Statuses posted with `scheduled_at` are stored in `scheduled_statuses`
