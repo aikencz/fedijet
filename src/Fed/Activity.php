@@ -70,7 +70,9 @@ final class Activity
             'id' => $statusUri,
             'type' => 'Note',
             'summary' => $statusRow['spoiler_text'] !== '' ? (string) $statusRow['spoiler_text'] : null,
-            'content' => (string) $statusRow['content'],
+            'content' => (bool) ($statusRow['content_is_html'] ?? false)
+                ? (string) $statusRow['content']
+                : \Fedijet\Html\Content::render((string) $statusRow['content']),
             'inReplyTo' => $inReplyTo,
             'published' => (new \DateTimeImmutable((string) $statusRow['created_at']))->format('Y-m-d\TH:i:s\Z'),
             'url' => $statusUri,

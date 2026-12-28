@@ -321,7 +321,7 @@ final class Serializers
 
     private function htmlContent(string $content): string
     {
-        return '<p>' . htmlspecialchars($content, ENT_QUOTES, 'UTF-8') . '</p>';
+        return \Fedijet\Html\Content::render($content);
     }
 
     private function date(string $iso): string
