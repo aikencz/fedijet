@@ -19,6 +19,7 @@ final class V1
     {
         // Unauthenticated
         $r->get('/api/v1/instance', fn (Ctx $x, Request $q): Response => self::instance($x), auth: false);
+        $r->get('/api/v1/instance/extended_description', fn (Ctx $x): Response => self::extendedDescription($x), auth: false);
         $r->get('/api/v2/instance', fn (Ctx $x, Request $q): Response => self::instanceV2($x), auth: false);
         $r->get('/api/v2/filters', fn (Ctx $x): Response => Response::json([]));
         $r->get('/api/v1/push/subscription', fn (Ctx $x): Response => self::pushSubscriptionStub());
@@ -39,6 +40,7 @@ final class V1
         $r->get('/api/v1/accounts/verify_credentials', fn (Ctx $x): Response => self::verifyCredentials($x));
         $r->patch('/api/v1/accounts/update_credentials', fn (Ctx $x, Request $q): Response => self::updateCredentials($x, $q));
         $r->get('/api/v1/accounts/relationships', fn (Ctx $x, Request $q): Response => self::relationships($x, $q));
+        $r->get('/api/v1/accounts/search', fn (Ctx $x, Request $q): Response => self::accountsSearch($x, $q));
         $r->get('/api/v1/accounts/{id}', fn (Ctx $x, Request $q, array $p): Response => self::getAccount($x, (int) $p['id']));
         $r->get('/api/v1/accounts/{id}/statuses', fn (Ctx $x, Request $q, array $p): Response => self::accountStatuses($x, $q, (int) $p['id']));
         $r->get('/api/v1/accounts/{id}/followers', fn (Ctx $x, Request $q, array $p): Response => self::accountList($x, 'followers', (int) $p['id']));
@@ -979,6 +981,63 @@ final class V1
     }
 
     /** @return array<string, mixed> */
+    /**
+     * Account search shared by /api/v2/search and /api/v1/accounts/search.
+     * @return array<int, array<string, mixed>>
+     */
+    private static function searchAccounts(Ctx $x, string $term, int $limit): array
+    {
+        $accountId = (int) ($x->account['id'] ?? 0);
+        // Allow "user" or "user@domain" queries; default to the active domain.
+        [$name, $termHost] = array_pad(explode('@', $term, 2), 2, null);
+        $params = ['p' => '%' . str_replace(['%', '_'], ['\\%', '\\_'], strtolower($name)) . '%', 'limit' => $limit];
+        if ($termHost !== null && $termHost !== '') {
+            $params['h'] = strtolower($termHost);
+            $cond = 'a.host = :h AND lower(a.username) LIKE :p';
+        } else {
+            $cond = 'lower(a.username) LIKE :p';
+        }
+        $rows = $x->c->db()->query(
+            "SELECT a.*, a.username, a.host AS domain_host
+             FROM accounts a
+             WHERE a.disabled = false AND {$cond}
+             ORDER BY a.username
+             LIMIT :limit",
+            $params
+        );
+        $accounts = array_map(fn (array $r): array => $x->c->serializers()->account($r, $accountId, $x->domain['host']), $rows);
+        if ($termHost !== null && $termHost !== '' && $rows === []
+            && $x->c->domains()->findByHost(strtolower($termHost)) === null) {
+            // Unknown remote domain: resolve via webfinger so users can be found and followed.
+            $remote = \Fedijet\Fed\Remote::resolveAccount($x->c, $name . '@' . strtolower($termHost), $x->user);
+            if ($remote !== null) {
+                $accounts[] = $x->c->serializers()->account($remote, $accountId, $x->domain['host']);
+            }
+        }
+
+        return $accounts;
+    }
+
+    private static function accountsSearch(Ctx $x, Request $q): Response
+    {
+        $accountId = $x->requireAccountId();
+        $term = trim($q->str('q'));
+        $limit = min(max((int) $q->str('limit', '20'), 1), 40);
+
+        return Response::json($term === '' ? [] : self::searchAccounts($x, $term, $limit));
+    }
+
+    private static function extendedDescription(Ctx $x): Response
+    {
+        $raw = $x->c->domains()->getSetting(null, 'instance.description', '');
+        $text = is_string($raw) ? trim($raw) : '';
+
+        return Response::json([
+            'updated_at' => (new \DateTimeImmutable('now'))->format('Y-m-d\TH:i:s.000P'),
+            'content' => \Fedijet\Html\Content::render($text),
+        ]);
+    }
+
     private static function search(Ctx $x, Request $q): Response
     {
         $accountId = $x->requireAccountId();
@@ -986,35 +1045,9 @@ final class V1
         $type = $q->str('type'); // accounts, statuses, hashtags or empty for all
         $limit = min(max((int) $q->str('limit', '20'), 1), 40);
 
-        $accounts = [];
-        if ($term !== '' && ($type === '' || $type === 'accounts')) {
-            // Allow "user" or "user@domain" queries; default to the active domain.
-            [$name, $termHost] = array_pad(explode('@', $term, 2), 2, null);
-            $params = ['p' => '%' . str_replace(['%', '_'], ['\\%', '\\_'], strtolower($name)) . '%', 'limit' => $limit];
-            if ($termHost !== null && $termHost !== '') {
-                $params['h'] = strtolower($termHost);
-                $cond = 'a.host = :h AND lower(a.username) LIKE :p';
-            } else {
-                $cond = 'lower(a.username) LIKE :p';
-            }
-            $rows = $x->c->db()->query(
-                "SELECT a.*, a.username, a.host AS domain_host
-                 FROM accounts a
-                 WHERE a.disabled = false AND {$cond}
-                 ORDER BY a.username
-                 LIMIT :limit",
-                $params
-            );
-            $accounts = array_map(fn (array $r): array => $x->c->serializers()->account($r, $accountId, $x->domain['host']), $rows);
-            if ($termHost !== null && $termHost !== '' && $rows === []
-                && $x->c->domains()->findByHost(strtolower($termHost)) === null) {
-                // Unknown remote domain: resolve via webfinger so users can be found and followed.
-                $remote = \Fedijet\Fed\Remote::resolveAccount($x->c, $name . '@' . strtolower($termHost), $x->user);
-                if ($remote !== null) {
-                    $accounts[] = $x->c->serializers()->account($remote, $accountId, $x->domain['host']);
-                }
-            }
-        }
+        $accounts = ($term !== '' && ($type === '' || $type === 'accounts'))
+            ? self::searchAccounts($x, $term, $limit)
+            : [];
 
         $statuses = [];
         if ($term !== '' && ($type === '' || $type === 'statuses')) {

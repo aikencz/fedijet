@@ -48,8 +48,15 @@ final class Router
     /**
      * @return array{handler: callable, params: array<string, string>, auth: bool}|null
      */
+    /** Clients occasionally request paths with a trailing slash. */
+    private function normalize(string $path): string
+    {
+        return $path === '/' ? '/' : rtrim($path, '/');
+    }
+
     public function match(string $method, string $path): ?array
     {
+        $path = $this->normalize($path);
         foreach ($this->routes as $route) {
             $regex = '#^' . preg_replace('/\{([a-zA-Z_]+)\}/', '(?P<$1>[^/]+)', $route['pattern']) . '$#';
             if (preg_match((string) $regex, $path, $m) !== 1) {
@@ -69,6 +76,7 @@ final class Router
 
     public function pathExists(string $path): bool
     {
+        $path = $this->normalize($path);
         foreach ($this->routes as $route) {
             $regex = '#^' . preg_replace('/\{([a-zA-Z_]+)\}/', '(?P<$1>[^/]+)', $route['pattern']) . '$#';
             if (preg_match((string) $regex, $path) === 1) {
