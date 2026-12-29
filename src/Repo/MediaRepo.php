@@ -26,29 +26,82 @@ final class MediaRepo
 
     public function data(int $id): ?string
     {
-        $row = $this->db->queryOne('SELECT data, remote_url FROM media WHERE id = :i', ['i' => $id]);
+        $row = $this->db->queryOne('SELECT data, remote_url, cached_at FROM media WHERE id = :i', ['i' => $id]);
         if ($row === null) {
             return null;
         }
         /** @var string $data */
         $data = is_resource($row['data']) ? stream_get_contents($row['data']) : $row['data'];
-        if ($data === '' && $row['remote_url'] !== null) {
-            // Remote attachment: fetch once through this server (proxying
-            // also helps with hotlink protection) and cache for next time.
-            $res = \Fedijet\Fed\Http::send('GET', (string) $row['remote_url'], ['Accept' => '*/*']);
-            if ($res['status'] === 200 && $res['body'] !== '') {
-                $this->db->execute(
-                    "UPDATE media SET data = decode(:d, 'hex'), byte_size = :b WHERE id = :i",
-                    ['d' => bin2hex($res['body']), 'b' => strlen($res['body']), 'i' => $id]
-                );
-
-                return $res['body'];
-            }
-
-            return null;
+        if ($row['remote_url'] === null) {
+            return $data;
         }
+        $ttlHours = $this->setting('media.proxy_cache_ttl_hours', 720);
+        $expired = $ttlHours > 0
+            && $row['cached_at'] !== null
+            && (new \DateTimeImmutable((string) $row['cached_at'])) < (new \DateTimeImmutable('now'))->modify("-{$ttlHours} hours");
+        if ($data !== '' && !$expired) {
+            return $data;
+        }
+        // Remote attachment: fetch through this server (proxying also
+        // helps with hotlink protection) and cache for next time.
+        $res = \Fedijet\Fed\Http::send('GET', (string) $row['remote_url'], ['Accept' => '*/*']);
+        if ($res['status'] !== 200 || $res['body'] === '') {
+            return $data !== '' ? $data : null;
+        }
+        $this->db->execute(
+            "UPDATE media SET data = decode(:d, 'hex'), byte_size = :b, cached_at = now() WHERE id = :i",
+            ['d' => bin2hex($res['body']), 'b' => strlen($res['body']), 'i' => $id]
+        );
+        $this->enforceCacheBudget();
 
-        return $data;
+        return $res['body'];
+    }
+
+    /**
+     * Keeps the proxy cache within media.proxy_cache_max_mb by resetting
+     * the oldest cached remote attachments (they refetch on next view).
+     */
+    private function enforceCacheBudget(): void
+    {
+        $maxMb = $this->setting('media.proxy_cache_max_mb', 512);
+        if ($maxMb <= 0) {
+            return;
+        }
+        $budget = $maxMb * 1024 * 1024;
+        $used = 0;
+        $evict = [];
+        $rows = $this->db->query(
+            "SELECT id, byte_size FROM media
+             WHERE remote_url IS NOT NULL AND byte_size > 0 AND cached_at IS NOT NULL
+             ORDER BY cached_at DESC"
+        );
+        foreach ($rows as $r) {
+            $used += (int) $r['byte_size'];
+            if ($used > $budget) {
+                $evict[] = (int) $r['id'];
+            }
+        }
+        foreach ($evict as $evictId) {
+            $this->db->execute(
+                "UPDATE media SET data = '', byte_size = 0, cached_at = NULL WHERE id = :i",
+                ['i' => $evictId]
+            );
+        }
+        if ($evict !== []) {
+            \Fedijet\Log\Log::info('media: proxy cache over budget, evicted', ['count' => count($evict)]);
+        }
+    }
+
+    /** Reads a global setting without the repo needing DomainRepo. */
+    private function setting(string $key, mixed $default): mixed
+    {
+        $row = $this->db->queryOne('SELECT value FROM config WHERE domain_id = 0 AND key = :k', ['k' => $key]);
+        if ($row === null) {
+            return $default;
+        }
+        $decoded = json_decode((string) $row['value'], true);
+
+        return is_numeric($decoded) ? (int) $decoded : $default;
     }
 
     public function ingestRemote(int $domainId, int $accountId, ?int $statusId, string $url, string $mimeType, ?string $description): int

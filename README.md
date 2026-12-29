@@ -84,6 +84,22 @@ max_characters`):
 php bin/console config:set status.max_chars '5000'
 ```
 
+## Media proxy cache limits
+
+Remote attachments are proxied through this instance and cached in the
+database. Two global settings control the cache:
+
+```bash
+# how long a cached copy is considered fresh, in hours (default 720 = 30 days;
+# 0 disables expiry)
+php bin/console config:set media.proxy_cache_ttl_hours '720'
+
+# maximum total size of cached remote media, in MB (default 512; 0 disables
+# the limit). The oldest cached entries are evicted first and simply
+# refetch on the next view.
+php bin/console config:set media.proxy_cache_max_mb '512'
+```
+
 ## Scheduled statuses
 
 Statuses posted with `scheduled_at` are stored in `scheduled_statuses`
