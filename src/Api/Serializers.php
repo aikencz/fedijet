@@ -256,7 +256,7 @@ final class Serializers
             'type' => $type,
             'url' => "https://{$host}/media/" . (int) $mediaRow['id'],
             'preview_url' => "https://{$host}/media/" . (int) $mediaRow['id'],
-            'remote_url' => null,
+            'remote_url' => $mediaRow['remote_url'] ?? null,
             'text_url' => null,
             'meta' => [],
             'description' => $mediaRow['description'],

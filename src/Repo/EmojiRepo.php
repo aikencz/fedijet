@@ -40,7 +40,7 @@ final class EmojiRepo
     {
         $out = [];
         foreach ($this->db->query('SELECT shortcode, filename FROM custom_emojis WHERE disabled = false ORDER BY shortcode') as $row) {
-            $out[(string) $row['shortcode']] = $baseUrl . '/media/emojis/' . (string) $row['filename'];
+            $out[(string) $row['shortcode']] = $baseUrl . '/emoji/' . (string) $row['filename'];
         }
 
         return $out;
@@ -52,8 +52,8 @@ final class EmojiRepo
         return array_map(
             static fn (array $row): array => [
                 'shortcode' => (string) $row['shortcode'],
-                'static_url' => $baseUrl . '/media/emojis/' . (string) $row['filename'],
-                'url' => $baseUrl . '/media/emojis/' . (string) $row['filename'],
+                'static_url' => $baseUrl . '/emoji/' . (string) $row['filename'],
+                'url' => $baseUrl . '/emoji/' . (string) $row['filename'],
                 'visible_in_picker' => true,
                 'category' => '',
             ],

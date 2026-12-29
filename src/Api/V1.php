@@ -92,6 +92,7 @@ final class V1
 
         // Media
         $r->post('/api/v1/media', fn (Ctx $x, Request $q): Response => self::mediaUpload($x, $q));
+        $r->post('/api/v2/media', fn (Ctx $x, Request $q): Response => self::mediaUpload($x, $q));
         $r->get('/api/v1/media/{id}', fn (Ctx $x, Request $q, array $p): Response => self::mediaGet($x, (int) $p['id']));
         $r->patch('/api/v1/media/{id}', fn (Ctx $x, Request $q, array $p): Response => self::mediaUpdate($x, $q, (int) $p['id']));
         $r->put('/api/v1/media/{id}', fn (Ctx $x, Request $q, array $p): Response => self::mediaUpdate($x, $q, (int) $p['id']));

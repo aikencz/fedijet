@@ -274,6 +274,34 @@ final class Inbox
         );
         $c->statuses()->setTags($statusId, \Fedijet\Repo\StatusRepo::extractTags($content, true));
 
+        // Attachments: proxy remote media through this instance.
+        $attachments = is_array($note['attachment'] ?? null) ? $note['attachment'] : [];
+        $ingested = 0;
+        foreach ($attachments as $attachment) {
+            if (!is_array($attachment) || $ingested >= 4) {
+                continue;
+            }
+            $url = is_array($attachment['url'] ?? null) ? (string) ($attachment['url']['href'] ?? '') : (string) ($attachment['url'] ?? '');
+            if (!preg_match('#^https?://#', $url)) {
+                continue;
+            }
+            $localDomain = $c->domains()->findByHost(
+                (string) ($c->domains()->getSetting(null, 'domain.default') ?? '')
+            );
+            $c->media()->ingestRemote(
+                (int) ($localDomain['id'] ?? 0),
+                (int) $actorRow['id'],
+                $statusId,
+                $url,
+                (string) ($attachment['mediaType'] ?? ''),
+                isset($attachment['name']) && is_string($attachment['name']) ? $attachment['name'] : null,
+            );
+            $ingested++;
+        }
+        if ($ingested > 0) {
+            \Fedijet\Log\Log::info('inbox: ingested remote attachments', ['uri' => $uri, 'count' => $ingested]);
+        }
+
         // Mentioned local accounts get the message in their DM timeline for direct notes.
         foreach ($note['tag'] ?? [] as $tag) {
             if (is_array($tag) && ($tag['type'] ?? '') === 'Mention' && isset($tag['href'])) {

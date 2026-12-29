@@ -56,6 +56,7 @@ final class Activity
         }
         $actorUri = self::actorUri($c, $account);
         [$to, $cc] = self::addressing($c, $statusRow, $actorUri);
+        $base = Actor::baseUrl($c, (int) ($account['domain_id'] ?? 0));
         $tags = [];
         foreach ($c->statuses()->mentionsFor((int) $statusRow['id']) as $mention) {
             $mAccount = $c->accounts()->find($mention['account_id']);
@@ -80,6 +81,18 @@ final class Activity
             'to' => $to,
             'cc' => $cc,
             'sensitive' => (bool) $statusRow['sensitive'],
+            'attachment' => array_map(
+                static function (array $m) use ($base): array {
+                    return [
+                        'type' => str_starts_with((string) $m['mime_type'], 'video/') ? 'Video'
+                            : (str_starts_with((string) $m['mime_type'], 'audio/') ? 'Audio' : 'Document'),
+                        'mediaType' => (string) $m['mime_type'],
+                        'url' => $base . '/media/' . (int) $m['id'],
+                        'name' => $m['description'],
+                    ];
+                },
+                $c->media()->forStatus((int) $statusRow['id'])
+            ),
             'tag' => $tags,
         ];
     }
