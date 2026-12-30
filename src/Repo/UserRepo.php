@@ -84,6 +84,14 @@ final class UserRepo
         $this->db->execute('UPDATE users SET role = :r WHERE id = :i', ['r' => $role, 'i' => $userId]);
     }
 
+    public function setEmail(int $userId, ?string $email): void
+    {
+        $this->db->execute(
+            'UPDATE users SET email = :e WHERE id = :i',
+            ['e' => $email, 'i' => $userId]
+        );
+    }
+
     public function setPassword(int $userId, string $password): void
     {
         if (strlen($password) < 8) {

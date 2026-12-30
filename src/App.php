@@ -150,7 +150,7 @@ final class App
                 'error' => $e->getMessage(),
             ]);
 
-            return Response::json(['error' => $e->getMessage()], $e->status);
+            return Response::json(['error' => $e->getMessage()] + $e->data, $e->status);
         } catch (\InvalidArgumentException $e) {
             \Fedijet\Log\Log::info('api: invalid argument', [
                 'method' => $req->method,

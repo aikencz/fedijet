@@ -66,6 +66,7 @@ async function api(path, options = {}) {
   if (!res.ok) {
     const err = new Error((data && data.error) || 'Něco se nepovedlo, zkuste to znovu.');
     err.status = res.status;
+    if (data && data.confirm) err.confirm = data.confirm;
     throw err;
   }
   return data;
@@ -169,6 +170,7 @@ function renderProfile(profile) {
   $('profile-locked').checked = !!profile.locked;
   $('profile-bot').checked = !!profile.bot;
   $('profile-language').value = profile.default_language || '';
+  $('profile-email').value = profile.email || '';
   if (profile.avatar) {
     $('avatar-preview').src = profile.avatar;
     $('avatar-remove').hidden = false;
@@ -232,17 +234,37 @@ $('profile-form').addEventListener('submit', async (event) => {
   event.preventDefault();
   const button = event.submitter || event.target.querySelector('button[type=submit]');
   button.disabled = true;
+  const payload = () => JSON.stringify({
+    display_name: $('profile-display-name').value,
+    note: $('profile-note').value,
+    locked: $('profile-locked').checked ? 'true' : 'false',
+    bot: $('profile-bot').checked ? 'true' : 'false',
+    default_language: $('profile-language').value,
+    email: $('profile-email').value.trim(),
+    email_confirmed: 'false',
+  });
   try {
-    const profile = await api('/web/settings', {
-      method: 'POST',
-      body: JSON.stringify({
-        display_name: $('profile-display-name').value,
-        note: $('profile-note').value,
-        locked: $('profile-locked').checked ? 'true' : 'false',
-        bot: $('profile-bot').checked ? 'true' : 'false',
-        default_language: $('profile-language').value,
-      }),
-    });
+    let profile;
+    try {
+      profile = await api('/web/settings', { method: 'POST', body: payload() });
+    } catch (err) {
+      if (err.confirm) {
+        const ok = window.confirm(`${err.message}\n\nOK = použít „${err.confirm.typed}“ přesně tak, jak je zadané.`);
+        if (!ok) {
+          if (err.confirm.suggestion && $('profile-email').value.trim().toLowerCase().endsWith('@' + err.confirm.typed)) {
+            $('profile-email').value = $('profile-email').value.trim().slice(0, -(err.confirm.typed.length)) + err.confirm.suggestion;
+          }
+          announce('E-mailová adresa nebyla uložena.', 'error');
+          return;
+        }
+        profile = await api('/web/settings', {
+          method: 'POST',
+          body: payload().replace('"email_confirmed":"false"', '"email_confirmed":"true"'),
+        });
+      } else {
+        throw err;
+      }
+    }
     renderProfile(profile);
     announce('Profil uložen.');
   } catch (err) {

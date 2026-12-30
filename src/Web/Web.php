@@ -98,6 +98,7 @@ final class Web
             'username' => (string) $user['username'],
             'domain' => (string) $domain['host'],
             'role' => (string) $user['role'],
+            'email' => (string) ($user['email'] ?? ''),
             'display_name' => (string) ($account['display_name'] ?? ''),
             'note' => (string) ($account['note'] ?? ''),
             'locked' => (bool) ($account['locked'] ?? false),
@@ -197,6 +198,9 @@ final class Web
             $bool($q, 'locked', (bool) ($current['account']['locked'] ?? false)),
             $bool($q, 'bot', (bool) ($current['account']['bot'] ?? false))
         );
+        if ($q->input('email') !== null) {
+            self::saveEmail($x, $q, $current);
+        }
         if ($q->input('default_language') !== null) {
             try {
                 $x->c->accounts()->setDefaultLanguage(
@@ -208,8 +212,89 @@ final class Web
             }
         }
         $account = $x->c->accounts()->findByUserId((int) $current['user']['id']);
+        $user = $x->c->users()->findById((int) $current['user']['id']) ?? $current['user'];
 
-        return Response::json(self::profilePayload($current['domain'], $current['user'], $account ?? []));
+        return Response::json(self::profilePayload($current['domain'], $user, $account ?? []));
+    }
+
+    /**
+     * Domains whose typos are common; a close match triggers a confirmation.
+     * @var array<int, string>
+     */
+    private const POPULAR_EMAIL_DOMAINS = [
+        'gmail.com', 'google.com', 'googlemail.com', 'outlook.com', 'hotmail.com',
+        'live.com', 'msn.com', 'yahoo.com', 'icloud.com', 'me.com', 'proton.me',
+        'protonmail.com', 'seznam.cz', 'email.cz', 'centrum.cz', 'volny.cz',
+        'post.cz', 'hotmail.cz', 'gmail.cz',
+    ];
+
+    /**
+     * Validates and stores the account e-mail. Throws 422 with a confirm
+     * payload when the domain looks like a typo the user must acknowledge.
+     */
+    private static function saveEmail(Ctx $x, Request $q, array $current): void
+    {
+        $email = strtolower(trim($q->str('email')));
+        $confirmed = $q->str('email_confirmed') === 'true' || $q->str('email_confirmed') === '1';
+        if ($email === '') {
+            $x->c->users()->setEmail((int) $current['user']['id'], null);
+
+            return;
+        }
+        if (mb_strlen($email) > 254 || filter_var($email, FILTER_VALIDATE_EMAIL) === false) {
+            throw new ApiError(422, 'E-mailová adresa nemá platný formát.');
+        }
+        $domain = substr(strrchr($email, '@') ?: '', 1);
+        if ($domain === '') {
+            throw new ApiError(422, 'E-mailová adresa nemá platný formát.');
+        }
+        if (function_exists('idn_to_ascii') && idn_to_ascii($domain, IDNA_NONTRANSITIONAL_TO_ASCII) === false) {
+            throw new ApiError(422, 'Doména e-mailové adresy není platná.');
+        }
+        $suspicion = self::typoSuspicion($domain);
+        if ($suspicion !== null && !$confirmed) {
+            throw new ApiError(422, 'Doména „' . $suspicion['typed'] . '“ vypadá jako překlep'
+                . ' — mysleli jste „' . $suspicion['suggestion'] . '“?', [
+                'confirm' => ['typed' => $suspicion['typed'], 'suggestion' => $suspicion['suggestion']],
+            ]);
+        }
+        if (!checkdnsrr($domain, 'MX') && !checkdnsrr($domain, 'A') && !checkdnsrr($domain, 'AAAA')) {
+            throw new ApiError(422, 'Doména „' . $domain . '“ neexistuje (nemá žádný DNS záznam).');
+        }
+        $x->c->users()->setEmail((int) $current['user']['id'], $email);
+        if ($email !== strtolower((string) ($current['user']['email'] ?? ''))) {
+            \Fedijet\Log\Log::info('web: e-mail updated', ['user_id' => (int) $current['user']['id']]);
+        }
+    }
+
+    /**
+     * Returns the suspicion details when the typed domain is likely a
+     * misspelling of a popular domain, including the .cy/.cz mix-up.
+     * @return array{typed: string, suggestion: string}|null
+     */
+    private static function typoSuspicion(string $domain): ?array
+    {
+        if (str_ends_with($domain, '.cy')) {
+            $cz = substr($domain, 0, -3) . '.cz';
+
+            return ['typed' => $domain, 'suggestion' => $cz];
+        }
+        $ascii = function_exists('idn_to_ascii')
+            ? (string) idn_to_ascii($domain, IDNA_NONTRANSITIONAL_TO_ASCII)
+            : $domain;
+        foreach (self::POPULAR_EMAIL_DOMAINS as $popular) {
+            if ($domain === $popular) {
+                continue;
+            }
+            $distance = levenshtein((string) $ascii, $popular);
+            // One typo for short domains, two for long ones.
+            $limit = strlen($popular) >= 9 ? 2 : 1;
+            if ($distance >= 1 && $distance <= $limit) {
+                return ['typed' => $domain, 'suggestion' => $popular];
+            }
+        }
+
+        return null;
     }
 
     private static function uploadProfileImage(Ctx $x, Request $q, string $column): Response
