@@ -44,6 +44,8 @@ final class V1
         $r->get('/api/v1/accounts/familiar_followers', fn (Ctx $x, Request $q): Response => self::familiarFollowers($x, $q));
         $r->get('/api/v1/accounts/{id}', fn (Ctx $x, Request $q, array $p): Response => self::getAccount($x, (int) $p['id']));
         $r->get('/api/v1/accounts/{id}/identity_proofs', fn (Ctx $x, Request $q, array $p): Response => Response::json([]));
+        $r->get('/api/v1/accounts/{id}/collections', fn (Ctx $x, Request $q, array $p): Response => Response::json([]));
+        $r->get('/api/v1/accounts/{id}/endorsements', fn (Ctx $x, Request $q, array $p): Response => Response::json([]));
         $r->get('/api/v1/accounts/{id}/statuses', fn (Ctx $x, Request $q, array $p): Response => self::accountStatuses($x, $q, (int) $p['id']));
         $r->get('/api/v1/accounts/{id}/followers', fn (Ctx $x, Request $q, array $p): Response => self::accountList($x, 'followers', (int) $p['id']));
         $r->get('/api/v1/accounts/{id}/following', fn (Ctx $x, Request $q, array $p): Response => self::accountList($x, 'following', (int) $p['id']));
