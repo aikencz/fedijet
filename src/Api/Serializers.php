@@ -147,7 +147,8 @@ final class Serializers
             'source' => [
                 'privacy' => 'public',
                 'sensitive' => false,
-                'language' => '',
+                'language' => (string) ($accountRow['default_language'] ?? ''),
+                'default_language' => (string) ($accountRow['default_language'] ?? ''),
                 'note' => (string) $accountRow['note'],
                 'fields' => $fields,
                 'follow_requests_count' => 0,

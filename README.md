@@ -103,6 +103,11 @@ signed-in account's profile settings.
   `public/app/assets/web.css`, so adding another theme is one block of CSS.
 - The Fedilab API is untouched; profile changes made in the web client
   are immediately visible through the API.
+- Profile settings also cover the avatar, the profile header image and
+  the default post language (BCP 47, e.g. "cs" or "en-US"). Images are
+  stored in the media table and served from /media/{id}; the account
+  serializer and the ActivityPub actor document pick them up
+  automatically (icon/image in the Person document).
 
 ## Media proxy cache limits
 

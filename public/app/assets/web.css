@@ -163,6 +163,32 @@ h2 { font-size: 1.1rem; margin: 0 0 1rem; }
 .status[data-kind="error"] { color: var(--danger); }
 .status[data-kind="success"] { color: var(--success); }
 
+.media-row { display: flex; gap: 1rem; flex-wrap: wrap; margin-bottom: 1.25rem; }
+.media-box { flex: 1 1 12rem; text-align: center; }
+.avatar-preview {
+  width: 6rem; height: 6rem; border-radius: 50%; object-fit: cover;
+  border: 2px solid var(--border); background: var(--bg-input);
+}
+.header-preview {
+  width: 100%; height: 4.5rem; border-radius: 8px; object-fit: cover;
+  border: 2px solid var(--border); background: var(--bg-input);
+}
+.media-actions { display: flex; gap: .4rem; justify-content: center; margin-top: .5rem; flex-wrap: wrap; }
+.media-actions .btn { font-size: .85rem; padding: .35rem .7rem; }
+.visually-hidden-file {
+  position: absolute; width: 1px; height: 1px;
+  clip-path: inset(50%); overflow: hidden; white-space: nowrap;
+}
+select {
+  background: var(--bg-input);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: .55rem .7rem;
+  font: inherit;
+  width: 100%;
+}
+
 .hidden { display: none !important; }
 
 @media (max-width: 480px) {

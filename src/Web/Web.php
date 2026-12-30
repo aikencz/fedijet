@@ -27,6 +27,10 @@ final class Web
         $r->get('/web/settings', fn (Ctx $x, Request $q): Response => self::getSettings($x, $q), auth: false);
         $r->post('/web/settings', fn (Ctx $x, Request $q): Response => self::saveSettings($x, $q), auth: false);
         $r->post('/web/password', fn (Ctx $x, Request $q): Response => self::changePassword($x, $q), auth: false);
+        $r->post('/web/avatar', fn (Ctx $x, Request $q): Response => self::uploadProfileImage($x, $q, 'avatar_url'), auth: false);
+        $r->post('/web/header', fn (Ctx $x, Request $q): Response => self::uploadProfileImage($x, $q, 'header_url'), auth: false);
+        $r->delete('/web/avatar', fn (Ctx $x, Request $q): Response => self::deleteProfileImage($x, $q, 'avatar_url'), auth: false);
+        $r->delete('/web/header', fn (Ctx $x, Request $q): Response => self::deleteProfileImage($x, $q, 'header_url'), auth: false);
     }
 
     /** @return array{user: array<string, mixed>, account: array<string, mixed>, domain: array<string, mixed>}|null */
@@ -96,6 +100,9 @@ final class Web
             'note' => (string) ($account['note'] ?? ''),
             'locked' => (bool) ($account['locked'] ?? false),
             'bot' => (bool) ($account['bot'] ?? false),
+            'default_language' => (string) ($account['default_language'] ?? ''),
+            'avatar' => (string) ($account['avatar_url'] ?? ''),
+            'header' => (string) ($account['header_url'] ?? ''),
         ];
     }
 
@@ -175,16 +182,82 @@ final class Web
         if ($displayName === '') {
             $displayName = (string) $current['user']['username'];
         }
+        // Missing fields keep their current value (partial saves).
+        $bool = static function (Request $q, string $key, bool $current): bool {
+            $raw = $q->str($key);
+
+            return $raw === '' ? $current : ($raw === 'true' || $raw === '1');
+        };
         $x->c->accounts()->update(
             (int) $current['account']['id'],
             $displayName,
             $note,
-            $q->str('locked') === 'true' || $q->str('locked') === '1',
-            $q->str('bot') === 'true' || $q->str('bot') === '1'
+            $bool($q, 'locked', (bool) ($current['account']['locked'] ?? false)),
+            $bool($q, 'bot', (bool) ($current['account']['bot'] ?? false))
         );
+        if ($q->input('default_language') !== null) {
+            try {
+                $x->c->accounts()->setDefaultLanguage(
+                    (int) $current['account']['id'],
+                    strtolower(trim($q->str('default_language')))
+                );
+            } catch (\InvalidArgumentException $e) {
+                throw new ApiError(422, 'Výchozí jazyk musí být ISO kód, například „cs“ nebo „en-US“.');
+            }
+        }
         $account = $x->c->accounts()->findByUserId((int) $current['user']['id']);
 
         return Response::json(self::profilePayload($current['domain'], $current['user'], $account ?? []));
+    }
+
+    private static function uploadProfileImage(Ctx $x, Request $q, string $column): Response
+    {
+        self::assertSameOrigin($x, $q);
+        $current = self::currentUser($x, $q);
+        if ($current === null) {
+            throw new ApiError(401, 'Not signed in.');
+        }
+        $tmp = (string) ($q->files['file'] ?? '');
+        if ($tmp === '' || !is_file($tmp)) {
+            throw new ApiError(422, 'Vyberte obrázek.');
+        }
+        $mime = mime_content_type($tmp) ?: 'application/octet-stream';
+        if (!str_starts_with($mime, 'image/')) {
+            throw new ApiError(422, 'Avatar i úvodní obrázek musí být obrázek.');
+        }
+        $mediaId = $x->c->media()->upload(
+            (int) $current['domain']['id'],
+            (int) $current['account']['id'],
+            $tmp,
+            $column === 'avatar_url' ? 'avatar' : 'header',
+            (string) $mime,
+            null
+        );
+        $base = \Fedijet\Fed\Actor::baseUrl($x->c, (int) $current['domain']['id']);
+        $url = $base . '/media/' . $mediaId;
+        $x->c->accounts()->setProfileMedia((int) $current['account']['id'], $column, $url);
+        \Fedijet\Log\Log::info('web: profile image updated', [
+            'user_id' => (int) $current['user']['id'],
+            'kind' => $column,
+        ]);
+
+        return Response::json(['url' => $url]);
+    }
+
+    private static function deleteProfileImage(Ctx $x, Request $q, string $column): Response
+    {
+        self::assertSameOrigin($x, $q);
+        $current = self::currentUser($x, $q);
+        if ($current === null) {
+            throw new ApiError(401, 'Not signed in.');
+        }
+        $x->c->accounts()->setProfileMedia((int) $current['account']['id'], $column, null);
+        \Fedijet\Log\Log::info('web: profile image removed', [
+            'user_id' => (int) $current['user']['id'],
+            'kind' => $column,
+        ]);
+
+        return Response::json(['url' => null]);
     }
 
     private static function changePassword(Ctx $x, Request $q): Response

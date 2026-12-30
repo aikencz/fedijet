@@ -149,6 +149,33 @@ final class AccountRepo
         );
     }
 
+    public function setProfileMedia(int $accountId, string $column, ?string $url): void
+    {
+        if (!in_array($column, ['avatar_url', 'header_url'], true)) {
+            throw new \InvalidArgumentException('Bad media column.');
+        }
+        $this->db->execute(
+            "UPDATE accounts SET {$column} = :u WHERE id = :i",
+            ['u' => $url, 'i' => $accountId]
+        );
+    }
+
+    public function setDefaultLanguage(int $accountId, string $language): void
+    {
+        // Canonical BCP 47 shape: "cs", "en-US".
+        if (preg_match('/^([a-z]{2,3})(?:-([A-Za-z0-9]{2,8}))?$/', trim($language), $m) === 1) {
+            $language = strtolower($m[1]) . (isset($m[2]) ? '-' . strtoupper($m[2]) : '');
+        } elseif (trim($language) !== '') {
+            throw new \InvalidArgumentException('language must be an ISO code such as "cs" or "en-US".');
+        } else {
+            $language = '';
+        }
+        $this->db->execute(
+            'UPDATE accounts SET default_language = :l WHERE id = :i',
+            ['l' => $language, 'i' => $accountId]
+        );
+    }
+
     public function update(int $accountId, string $displayName, string $note, bool $locked, bool $bot): void
     {
         $this->db->execute(

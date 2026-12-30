@@ -26,6 +26,51 @@ final class Request
         $this->query = $query;
     }
 
+    /**
+     * Minimal multipart/form-data parser for methods where the SAPI does
+     * not populate $_POST/$_FILES (anything but POST).
+     *
+     * @return array{0: array<string, mixed>, 1: array<string, string>}
+     */
+    private static function parseMultipart(string $contentType, string $raw): array
+    {
+        if (!preg_match('/boundary=("[^"]+"|[^;]+)/i', $contentType, $m)) {
+            return [[], []];
+        }
+        $boundary = '--' . trim($m[1], '"');
+        $flat = [];
+        $files = [];
+        $segments = explode($boundary, $raw);
+        array_shift($segments);
+        array_pop($segments);
+        foreach ($segments as $segment) {
+            $segment = ltrim($segment, "\r\n");
+            $split = strpos($segment, "\r\n\r\n");
+            if ($split === false) {
+                continue;
+            }
+            $head = substr($segment, 0, $split);
+            $content = substr($segment, $split + 4);
+            $content = substr($content, -2) === "\r\n" ? substr($content, 0, -2) : $content;
+            if (preg_match('/name="([^"]*)"(?:;\s*filename="([^"]*)")?/', $head, $h) !== 1) {
+                continue;
+            }
+            $name = $h[1];
+            if (isset($h[2]) && $h[2] !== '') {
+                $tmp = (string) tempnam(sys_get_temp_dir(), 'fedijet_upload_');
+                if (file_put_contents($tmp, $content) !== false) {
+                    $files[$name] = $tmp;
+                }
+            } else {
+                $flat[$name] = $content;
+            }
+        }
+        $body = [];
+        parse_str(http_build_query($flat), $body);
+
+        return [$body, $files];
+    }
+
     /** @return array<string, string> */
     private static function normalizeHeaders(array $server): array
     {
@@ -58,6 +103,8 @@ final class Request
         $contentType = strtolower((string) ($_SERVER['CONTENT_TYPE'] ?? ''));
         /** @var array<string, mixed> $body */
         $body = [];
+        /** @var array<string, string> $extraFiles */
+        $extraFiles = [];
         if ($contentType !== '' && str_contains($contentType, 'application/json')) {
             $raw = file_get_contents('php://input');
             $decoded = json_decode((string) $raw, true);
@@ -68,13 +115,26 @@ final class Request
             parse_str((string) file_get_contents('php://input'), $parsed);
             $body = $parsed;
         } elseif (str_contains($contentType, 'multipart/form-data')) {
-            $body = $_POST;
+            if (($method === 'POST' || $method === 'GET') && $_POST !== []) {
+                $body = $_POST;
+            } else {
+                // PHP only parses multipart for POST; clients such as Fedilab
+                // upload through PATCH, so parse the body ourselves.
+                // The boundary is case-sensitive; pass the raw header.
+                [$body, $parsedFiles] = self::parseMultipart((string) ($_SERVER['CONTENT_TYPE'] ?? ''), (string) file_get_contents('php://input'));
+                $extraFiles = $parsedFiles;
+            }
         }
         /** @var array<string, string> $files */
         $files = [];
         foreach ($_FILES as $key => $info) {
             if (is_array($info) && ($info['error'] ?? UPLOAD_ERR_NO_FILE) === UPLOAD_ERR_OK) {
                 $files[(string) $key] = (string) ($info['tmp_name'] ?? '');
+            }
+        }
+        foreach ($extraFiles as $key => $tmp) {
+            if (!isset($files[$key])) {
+                $files[$key] = $tmp;
             }
         }
 

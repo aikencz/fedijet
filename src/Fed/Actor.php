@@ -63,14 +63,22 @@ final class Actor
             'followers' => $uri . '/followers',
             'following' => $uri . '/following',
             'published' => (new \DateTimeImmutable((string) $user['created_at']))->format('Y-m-d\TH:i:s\Z'),
-            'manuallyApprovesFollowers' => false,
+            'manuallyApprovesFollowers' => (bool) $account['locked'],
             'publicKey' => [
                 'id' => $uri . '#main-key',
                 'owner' => $uri,
                 'publicKeyPem' => (string) $user['public_key'],
             ],
             'endpoints' => ['sharedInbox' => $base . '/inbox'],
-        ];
+        ] + (
+            ($account['avatar_url'] ?? '') !== '' ? ['icon' => [
+                'type' => 'Image', 'mediaType' => 'image/png', 'url' => (string) $account['avatar_url'],
+            ]] : []
+        ) + (
+            ($account['header_url'] ?? '') !== '' ? ['image' => [
+                'type' => 'Image', 'mediaType' => 'image/png', 'url' => (string) $account['header_url'],
+            ]] : []
+        );
     }
 
     /** @return array<string, mixed> */

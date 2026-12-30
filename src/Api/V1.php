@@ -305,6 +305,24 @@ final class V1
             filter_var($q->str('locked', ''), FILTER_VALIDATE_BOOL) ?: false,
             filter_var($q->str('bot', ''), FILTER_VALIDATE_BOOL) ?: false,
         );
+        foreach (['avatar' => 'avatar_url', 'header' => 'header_url'] as $field => $column) {
+            if ($q->files[$field] ?? '') {
+                self::storeProfileImage($x, $accountId, $q->files[$field], $column);
+            }
+        }
+        $language = $q->str('default_language');
+        if ($language === '') {
+            // Mastodon sends source[default_language]; accept both shapes.
+            $source = $q->input('source');
+            $language = is_array($source) ? (string) ($source['default_language'] ?? $source['language'] ?? '') : '';
+        }
+        if ($language !== '' || $q->input('source') !== null) {
+            try {
+                $x->c->accounts()->setDefaultLanguage($accountId, strtolower(trim($language)));
+            } catch (\InvalidArgumentException $e) {
+                throw new ApiError(422, 'Invalid default_language.');
+            }
+        }
         $user = $x->requireUser();
         $account = $x->c->accounts()->find($accountId);
 
@@ -956,8 +974,8 @@ final class V1
     private static function mediaUpload(Ctx $x, Request $q): Response
     {
         $accountId = $x->requireAccountId();
-        $tmp = $q->files['file'] ?? '';
-        if ($tmp === '' || !is_uploaded_file($tmp)) {
+        $tmp = (string) ($q->files['file'] ?? '');
+        if ($tmp === '' || !is_file($tmp)) {
             throw new ApiError(422, 'file is required.');
         }
         $name = $_FILES['file']['name'] ?? 'upload';
@@ -1739,6 +1757,24 @@ final class V1
             '<article><h1>@' . htmlspecialchars($p['username'], ENT_QUOTES, 'UTF-8') . '</h1>'
             . '<p>' . htmlspecialchars((string) ($account['note'] ?? 'Profile'), ENT_QUOTES, 'UTF-8') . '</p></article>'
         );
+    }
+
+    private static function storeProfileImage(Ctx $x, int $accountId, string $tmpPath, string $column): void
+    {
+        $mime = mime_content_type($tmpPath) ?: 'application/octet-stream';
+        if (!str_starts_with($mime, 'image/')) {
+            throw new ApiError(422, 'Avatar and header must be images.');
+        }
+        $mediaId = $x->c->media()->upload(
+            (int) $x->domain['id'],
+            $accountId,
+            $tmpPath,
+            $column === 'avatar_url' ? 'avatar' : 'header',
+            (string) $mime,
+            null
+        );
+        $base = \Fedijet\Fed\Actor::baseUrl($x->c, (int) $x->domain['id']);
+        $x->c->accounts()->setProfileMedia($accountId, $column, $base . '/media/' . $mediaId);
     }
 
     private static function statusMaxChars(Ctx $x): int

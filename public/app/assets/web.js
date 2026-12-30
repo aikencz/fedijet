@@ -24,11 +24,11 @@ function announce(message, kind = 'success') {
 }
 
 async function api(path, options = {}) {
-  const res = await fetch(path, {
-    headers: { 'Content-Type': 'application/json' },
-    credentials: 'same-origin',
-    ...options,
-  });
+  const headers = { ...(options.headers || {}) };
+  if (!(options.body instanceof FormData)) {
+    headers['Content-Type'] = 'application/json';
+  }
+  const res = await fetch(path, { credentials: 'same-origin', ...options, headers });
   let data = null;
   try { data = await res.json(); } catch (e) { /* non-JSON error body */ }
   if (!res.ok) {
@@ -55,6 +55,21 @@ function renderProfile(profile) {
   $('profile-note').value = profile.note || '';
   $('profile-locked').checked = !!profile.locked;
   $('profile-bot').checked = !!profile.bot;
+  $('profile-language').value = profile.default_language || '';
+  if (profile.avatar) {
+    $('avatar-preview').src = profile.avatar;
+    $('avatar-remove').hidden = false;
+  } else {
+    $('avatar-preview').src = '/media/default_avatar.png';
+    $('avatar-remove').hidden = true;
+  }
+  if (profile.header) {
+    $('header-preview').src = profile.header;
+    $('header-remove').hidden = false;
+  } else {
+    $('header-preview').src = '/media/default_header.png';
+    $('header-remove').hidden = true;
+  }
 }
 
 async function boot() {
@@ -110,6 +125,7 @@ $('profile-form').addEventListener('submit', async (event) => {
         note: $('profile-note').value,
         locked: $('profile-locked').checked ? 'true' : 'false',
         bot: $('profile-bot').checked ? 'true' : 'false',
+        default_language: $('profile-language').value,
       }),
     });
     renderProfile(profile);
@@ -162,6 +178,42 @@ $('password-form').addEventListener('submit', async (event) => {
     button.disabled = false;
   }
 });
+
+function wireProfileImage(kind) {
+  const input = $(`${kind}-input`);
+  const remove = $(`${kind}-remove`);
+  input.addEventListener('change', async () => {
+    const file = input.files && input.files[0];
+    input.value = '';
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      announce('Soubor není obrázek.', 'error');
+      return;
+    }
+    const body = new FormData();
+    body.append('file', file);
+    try {
+      const res = await api(`/web/${kind}`, { method: 'POST', body });
+      $(`${kind}-preview`).src = res.url;
+      remove.hidden = false;
+      announce(kind === 'avatar' ? 'Avatar byl nahrán.' : 'Úvodní obrázek byl nahrán.');
+    } catch (err) {
+      announce(err.message, 'error');
+    }
+  });
+  remove.addEventListener('click', async () => {
+    try {
+      await api(`/web/${kind}`, { method: 'DELETE' });
+      $(`${kind}-preview`).src = `/media/default_${kind}.png`;
+      remove.hidden = true;
+      announce(kind === 'avatar' ? 'Avatar byl odstraněn.' : 'Úvodní obrázek byl odstraněn.');
+    } catch (err) {
+      announce(err.message, 'error');
+    }
+  });
+}
+wireProfileImage('avatar');
+wireProfileImage('header');
 
 $('logout-btn').addEventListener('click', async () => {
   try {

@@ -54,6 +54,37 @@
     <div class="card">
       <h2>Profil</h2>
       <form id="profile-form" novalidate>
+        <div class="media-row">
+          <div class="media-box">
+            <img id="avatar-preview" class="avatar-preview" src="/media/default_avatar.png" alt="Váš avatar">
+            <div class="media-actions">
+              <label class="btn" for="avatar-input">Nahrát avatar</label>
+              <input id="avatar-input" type="file" accept="image/*" class="visually-hidden-file">
+              <button id="avatar-remove" class="btn btn-ghost" type="button" hidden>Odstranit</button>
+            </div>
+          </div>
+          <div class="media-box">
+            <img id="header-preview" class="header-preview" src="/media/default_header.png" alt="Váš úvodní obrázek">
+            <div class="media-actions">
+              <label class="btn" for="header-input">Nahrát úvodní obrázek</label>
+              <input id="header-input" type="file" accept="image/*" class="visually-hidden-file">
+              <button id="header-remove" class="btn btn-ghost" type="button" hidden>Odstranit</button>
+            </div>
+          </div>
+        </div>
+        <div class="field">
+          <label for="profile-language">Výchozí jazyk zpráv</label>
+          <select id="profile-language" name="default_language">
+            <option value="">Podle prohlížeče (žádný výchozí)</option>
+            <option value="cs">čeština (cs)</option>
+            <option value="sk">slovenština (sk)</option>
+            <option value="en">English (en)</option>
+            <option value="de">Deutsch (de)</option>
+            <option value="fr">français (fr)</option>
+            <option value="es">español (es)</option>
+          </select>
+          <p class="field-hint">Použije se jako předvolba jazyka nových zpráv (ISO kód).</p>
+        </div>
         <div class="field">
           <label for="profile-display-name">Zobrazované jméno</label>
           <input id="profile-display-name" name="display_name" type="text" maxlength="100">
