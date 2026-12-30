@@ -154,14 +154,30 @@ h2 { font-size: 1.1rem; margin: 0 0 1rem; }
 .btn-ghost { background: transparent; }
 .btn-block { width: 100%; }
 
+/* Floating status toast: visible from anywhere on the page,
+   announced to screen readers via role="status". */
 .status {
-  min-height: 1.5rem;
-  margin: 1rem 0 0;
+  position: fixed;
+  left: 50%;
+  bottom: 1.25rem;
+  transform: translateX(-50%);
+  max-width: min(30rem, calc(100vw - 2rem));
+  padding: .65rem 1.2rem;
+  border-radius: 999px;
+  background: var(--success);
+  color: #0d1117;
   font-weight: 600;
-  text-align: center;
+  box-shadow: var(--shadow);
+  z-index: 30;
+  opacity: 1;
+  transition: opacity .25s ease;
+  pointer-events: none;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
-.status[data-kind="error"] { color: var(--danger); }
-.status[data-kind="success"] { color: var(--success); }
+.status:empty { opacity: 0; visibility: hidden; }
+.status[data-kind="error"] { background: var(--danger); color: #fff; }
 
 .media-row { display: flex; gap: 1rem; flex-wrap: wrap; margin-bottom: 1.25rem; }
 .media-box { flex: 1 1 12rem; text-align: center; }
