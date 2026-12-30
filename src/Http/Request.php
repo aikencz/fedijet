@@ -105,6 +105,31 @@ final class Request
         return null;
     }
 
+    /** @return array<string, string> */
+    public function cookies(): array
+    {
+        $raw = $this->headers['cookie'] ?? '';
+        $cookies = [];
+        foreach (explode(';', $raw) as $pair) {
+            $pair = trim($pair);
+            if ($pair === '' || !str_contains($pair, '=')) {
+                continue;
+            }
+            [$name, $value] = explode('=', $pair, 2);
+            $name = urldecode(trim($name));
+            if ($name !== '') {
+                $cookies[$name] = urldecode(trim($value));
+            }
+        }
+
+        return $cookies;
+    }
+
+    public function isSecure(): bool
+    {
+        return ($this->headers['x-forwarded-proto'] ?? '') === 'https';
+    }
+
     public function query(string $key, mixed $default = null): mixed
     {
         return $this->query[$key] ?? $default;

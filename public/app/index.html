@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="cs" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark light">
+<title>Fedijet</title>
+<script>
+/* Apply the saved theme before first paint to avoid a flash. */
+(function () {
+  try {
+    var t = localStorage.getItem('fedijet-theme');
+    if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t;
+  } catch (e) {}
+})();
+</script>
+<link rel="stylesheet" href="/app/assets/web.css">
+<link rel="icon" href="data:,">
+<script type="module" src="/app/assets/web.js"></script>
+</head>
+<body>
+<a class="skip-link" href="#main">Přeskočit na obsah</a>
+<header class="topbar">
+  <span class="brand" aria-hidden="true">◆</span>
+  <span class="brand-name">Fedijet</span>
+  <span class="spacer"></span>
+  <button id="theme-toggle" class="btn btn-ghost" type="button" aria-label="Přepnout barevné téma" title="Přepnout téma">☀/☾</button>
+  <button id="logout-btn" class="btn btn-ghost hidden" type="button">Odhlásit se</button>
+</header>
+
+<main id="main" class="container" tabindex="-1">
+
+  <section id="view-login" class="card hidden" aria-labelledby="login-heading">
+    <h1 id="login-heading">Přihlášení</h1>
+    <p class="hint">Přihlaste se ke svému účtu na <span id="login-domain" class="domain">této doméně</span>.</p>
+    <form id="login-form" novalidate>
+      <div class="field">
+        <label for="login-username">Uživatelské jméno</label>
+        <input id="login-username" name="username" type="text" autocomplete="username"
+               autocapitalize="none" spellcheck="false" required autofocus>
+      </div>
+      <div class="field">
+        <label for="login-password">Heslo</label>
+        <input id="login-password" name="password" type="password" autocomplete="current-password" required>
+      </div>
+      <button id="login-submit" class="btn btn-primary btn-block" type="submit">Přihlásit se</button>
+    </form>
+  </section>
+
+  <section id="view-settings" class="hidden" aria-labelledby="settings-heading">
+    <h1 id="settings-heading">Nastavení</h1>
+    <p class="hint">Přihlášen jako <strong id="settings-who"></strong></p>
+
+    <div class="card">
+      <h2>Profil</h2>
+      <form id="profile-form" novalidate>
+        <div class="field">
+          <label for="profile-display-name">Zobrazované jméno</label>
+          <input id="profile-display-name" name="display_name" type="text" maxlength="100">
+          <p class="field-hint">Ponecháte-li prázdné, použije se vaše uživatelské jméno.</p>
+        </div>
+        <div class="field">
+          <label for="profile-note">O vás</label>
+          <textarea id="profile-note" name="note" rows="4" maxlength="1000"></textarea>
+        </div>
+        <label class="check">
+          <input id="profile-locked" name="locked" type="checkbox">
+          <span>Zamknout účet — noví sledující vyžadují souhlas</span>
+        </label>
+        <label class="check">
+          <input id="profile-bot" name="bot" type="checkbox">
+          <span>Tento účet je robot (bot)</span>
+        </label>
+        <button class="btn btn-primary" type="submit">Uložit profil</button>
+      </form>
+    </div>
+
+    <div class="card">
+      <h2>Změna hesla</h2>
+      <form id="password-form" novalidate>
+        <div class="field">
+          <label for="password-current">Současné heslo</label>
+          <input id="password-current" name="current" type="password" autocomplete="current-password" required>
+        </div>
+        <div class="field">
+          <label for="password-next">Nové heslo</label>
+          <input id="password-next" name="next" type="password" autocomplete="new-password"
+                 minlength="8" required aria-describedby="password-next-hint">
+          <p class="field-hint" id="password-next-hint">Alespoň 8 znaků.</p>
+        </div>
+        <div class="field">
+          <label for="password-confirm">Nové heslo znovu</label>
+          <input id="password-confirm" name="next_confirm" type="password" autocomplete="new-password" required>
+        </div>
+        <button class="btn btn-primary" type="submit">Změnit heslo</button>
+      </form>
+      <p class="hint">Změnou hesla se ostatní přihlášení tétohoto zařízení odhlásí.</p>
+    </div>
+  </section>
+
+  <p id="status" class="status" role="status" aria-live="polite"></p>
+</main>
+</body>
+</html>

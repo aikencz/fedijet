@@ -84,6 +84,26 @@ max_characters`):
 php bin/console config:set status.max_chars '5000'
 ```
 
+## Web client
+
+Each configured domain serves a small web client at its web root (`/`).
+Phase 1 covers signing in and out, changing the password and editing the
+signed-in account's profile settings.
+
+- The client is a dependency-free single-page app (`public/app/`) served
+  entirely from this server; assets never load from third parties
+  (enforced by a strict Content-Security-Policy).
+- Web sessions use an HttpOnly, SameSite=Lax cookie (`fedijet_session`,
+  30 days); only a SHA-256 hash of the session token is stored
+  (migration 017). Changing the password signs out all other sessions.
+- State-changing web endpoints verify the request origin (CSRF defense
+  in depth alongside SameSite=Lax).
+- Dark theme is the default; a light theme is included and the theme is
+  switchable client-side. Themes are token sets in
+  `public/app/assets/web.css`, so adding another theme is one block of CSS.
+- The Fedilab API is untouched; profile changes made in the web client
+  are immediately visible through the API.
+
 ## Media proxy cache limits
 
 Remote attachments are proxied through this instance and cached in the
