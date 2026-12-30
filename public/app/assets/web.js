@@ -15,6 +15,7 @@ const tabs = [
   { id: 'password', tab: $('tab-password'), panel: $('panel-password') },
   { id: 'admin', tab: $('tab-admin'), panel: $('panel-admin') },
   { id: 'domains', tab: $('tab-domains'), panel: $('panel-domains') },
+  { id: 'users', tab: $('tab-users'), panel: $('panel-users') },
 ];
 
 function showTab(name) {
@@ -92,7 +93,9 @@ async function renderAdmin(profile) {
   }
   tab.hidden = false;
   $('tab-domains').hidden = false;
+  $('tab-users').hidden = false;
   renderDomains();
+  renderUsers();
   let data;
   try {
     data = await api('/web/admin/settings');
@@ -233,6 +236,135 @@ async function renderDomains() {
     list.append(row);
   }
   $('domain-add-form').classList.toggle('hidden', !data.domains.some((d) => d.can_add));
+}
+
+async function renderUsers(domainId) {
+  const picker = $('users-domain');
+  const list = $('users-list');
+  let domains = [];
+  if (domainId === undefined) {
+    try {
+      const d = await api('/web/admin/domains');
+      domains = d.domains;
+    } catch (err) {
+      announce(err.message, 'error');
+      return;
+    }
+    if (picker.options.length !== domains.length) {
+      picker.replaceChildren(...domains.map((d) => new Option(d.host, String(d.id))));
+    }
+    domainId = picker.value || (domains[0] && domains[0].id);
+    picker.onchange = () => renderUsers(Number(picker.value));
+  }
+  picker.parentElement.classList.toggle('hidden', picker.options.length < 2);
+  let data;
+  try {
+    data = await api(`/web/admin/users?domain_id=${domainId}`);
+  } catch (err) {
+    announce(err.message, 'error');
+    return;
+  }
+  list.replaceChildren();
+  for (const user of data.users) {
+    const row = document.createElement('div');
+    row.className = 'domain-row';
+    const head = document.createElement('div');
+    head.className = 'domain-head';
+    const name = document.createElement('strong');
+    name.textContent = user.is_self ? `${user.username} (vy)` : user.username;
+    head.append(name);
+    if (user.role !== 'user') {
+      const badge = document.createElement('span');
+      badge.className = 'badge';
+      badge.textContent = user.role === 'superadmin' ? 'super admin' : 'doménový admin';
+      head.append(badge);
+    }
+    if (user.disabled) {
+      const badge = document.createElement('span');
+      badge.className = 'badge badge-muted';
+      badge.textContent = 'zakázán';
+      head.append(badge);
+    }
+    if (user.email) {
+      const mail = document.createElement('span');
+      mail.className = 'domain-users';
+      mail.textContent = user.email;
+      head.append(mail);
+    }
+    row.append(head);
+
+    if (!user.is_self) {
+      const actions = document.createElement('div');
+      actions.className = 'domain-edit';
+
+      if (data.can_manage_roles) {
+        const role = document.createElement('select');
+        role.setAttribute('aria-label', `Role uživatele ${user.username}`);
+        for (const [value, label] of [['user', 'uživatel'], ['domain_admin', 'doménový admin'], ['superadmin', 'super admin']]) {
+          role.append(new Option(label, value, false, user.role === value));
+        }
+        role.addEventListener('change', async () => {
+          try {
+            await api('/web/admin/users/role', {
+              method: 'POST',
+              body: JSON.stringify({ user_id: user.id, role: role.value }),
+            });
+            announce(`Role ${user.username} změněna.`);
+          } catch (err) {
+            announce(err.message, 'error');
+          }
+          renderUsers(Number(domainId));
+        });
+        actions.append(role);
+      }
+
+      const pass = document.createElement('input');
+      pass.type = 'password';
+      pass.placeholder = 'nové heslo';
+      pass.setAttribute('aria-label', `Nové heslo pro ${user.username}`);
+      const passBtn = document.createElement('button');
+      passBtn.className = 'btn';
+      passBtn.type = 'button';
+      passBtn.textContent = 'Nastavit heslo';
+      passBtn.addEventListener('click', async () => {
+        if (pass.value.length < 8) {
+          announce('Heslo musí mít alespoň 8 znaků.', 'error');
+          return;
+        }
+        try {
+          await api('/web/admin/users/password', {
+            method: 'POST',
+            body: JSON.stringify({ user_id: user.id, password: pass.value }),
+          });
+          pass.value = '';
+          announce(`Heslo ${user.username} nastaveno.`);
+        } catch (err) {
+          announce(err.message, 'error');
+        }
+      });
+      actions.append(pass, passBtn);
+
+      const toggle = document.createElement('button');
+      toggle.className = 'btn btn-ghost';
+      toggle.type = 'button';
+      toggle.textContent = user.disabled ? 'Povolit' : 'Zakázat';
+      toggle.addEventListener('click', async () => {
+        try {
+          await api('/web/admin/users/disabled', {
+            method: 'POST',
+            body: JSON.stringify({ user_id: user.id, disabled: user.disabled ? 'false' : 'true' }),
+          });
+          announce(`${user.username} ${user.disabled ? 'povolen' : 'zakázán'}.`);
+        } catch (err) {
+          announce(err.message, 'error');
+        }
+        renderUsers(Number(domainId));
+      });
+      actions.append(toggle);
+      row.append(actions);
+    }
+    list.append(row);
+  }
 }
 
 function renderProfile(profile) {
@@ -424,6 +556,29 @@ function wireProfileImage(kind) {
 }
 wireProfileImage('avatar');
 wireProfileImage('header');
+
+$('user-add-form').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const domainId = $('users-domain').value;
+  const username = $('user-add-name').value.trim();
+  const password = $('user-add-password').value;
+  const button = event.submitter || event.target.querySelector('button[type=submit]');
+  button.disabled = true;
+  try {
+    await api('/web/admin/users', {
+      method: 'POST',
+      body: JSON.stringify({ domain_id: Number(domainId), username, password }),
+    });
+    $('user-add-name').value = '';
+    $('user-add-password').value = '';
+    announce(`Uživatel ${username} vytvořen.`);
+    renderUsers(Number(domainId));
+  } catch (err) {
+    announce(err.message, 'error');
+  } finally {
+    button.disabled = false;
+  }
+});
 
 $('domain-add-form').addEventListener('submit', async (event) => {
   event.preventDefault();

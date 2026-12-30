@@ -36,6 +36,11 @@ final class Web
         $r->get('/web/admin/domains', fn (Ctx $x, Request $q): Response => Admin::domains($x, $q), auth: false);
         $r->post('/web/admin/domains', fn (Ctx $x, Request $q): Response => Admin::addDomain($x, $q), auth: false);
         $r->post('/web/admin/domains/settings', fn (Ctx $x, Request $q): Response => Admin::saveDomain($x, $q), auth: false);
+        $r->get('/web/admin/users', fn (Ctx $x, Request $q): Response => Admin::users($x, $q), auth: false);
+        $r->post('/web/admin/users', fn (Ctx $x, Request $q): Response => Admin::addUser($x, $q), auth: false);
+        $r->post('/web/admin/users/role', fn (Ctx $x, Request $q): Response => Admin::setUserRole($x, $q), auth: false);
+        $r->post('/web/admin/users/disabled', fn (Ctx $x, Request $q): Response => Admin::setUserDisabled($x, $q), auth: false);
+        $r->post('/web/admin/users/password', fn (Ctx $x, Request $q): Response => Admin::setUserPassword($x, $q), auth: false);
     }
 
     /** @return array{user: array<string, mixed>, account: array<string, mixed>, domain: array<string, mixed>}|null */

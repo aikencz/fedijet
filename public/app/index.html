@@ -60,6 +60,8 @@
               aria-controls="panel-admin" aria-selected="false" hidden>Administrace</button>
       <button class="tab" id="tab-domains" type="button" role="tab" tabindex="-1"
               aria-controls="panel-domains" aria-selected="false" hidden>Domény</button>
+      <button class="tab" id="tab-users" type="button" role="tab" tabindex="-1"
+              aria-controls="panel-users" aria-selected="false" hidden>Uživatelé</button>
     </div>
 
     <div id="panel-profile" class="tabpanel" role="tabpanel" aria-labelledby="tab-profile">
@@ -169,6 +171,30 @@
             <p class="field-hint">Přidat doménu může jen superadmin.</p>
           </div>
           <button class="btn btn-primary" type="submit">Přidat doménu</button>
+        </form>
+      </div>
+    </div>
+
+    <div id="panel-users" class="tabpanel hidden" role="tabpanel" aria-labelledby="tab-users">
+      <div class="card">
+        <h2>Uživatelé</h2>
+        <div class="field" id="users-domain-picker">
+          <label for="users-domain">Doména</label>
+          <select id="users-domain"></select>
+        </div>
+        <div id="users-list"></div>
+        <form id="user-add-form" novalidate>
+          <h3>Nový uživatel</h3>
+          <div class="field">
+            <label for="user-add-name">Uživatelské jméno</label>
+            <input id="user-add-name" type="text" maxlength="30" autocapitalize="none" spellcheck="false">
+          </div>
+          <div class="field">
+            <label for="user-add-password">Počáteční heslo</label>
+            <input id="user-add-password" type="password" autocomplete="new-password" minlength="8">
+            <p class="field-hint">Alespoň 8 znaků.</p>
+          </div>
+          <button class="btn btn-primary" type="submit">Vytvořit uživatele</button>
         </form>
       </div>
     </div>

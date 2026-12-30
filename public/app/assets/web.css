@@ -255,6 +255,8 @@ select {
   padding: .1rem .5rem;
 }
 
+.badge-muted { background: var(--border); color: var(--text); }
+
 .hidden { display: none !important; }
 
 @media (max-width: 480px) {

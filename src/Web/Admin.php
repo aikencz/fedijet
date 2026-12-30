@@ -75,6 +75,156 @@ final class Admin
      * GET /web/admin/settings — the settings this admin may edit, with
      * current values, grouped by scope.
      */
+    /** The admin may act on this target user (same domain rules). */
+    private static function mayManageUser(array $current, array $target): bool
+    {
+        if ((string) $current['user']['role'] === 'superadmin') {
+            return true;
+        }
+
+        return (string) $current['user']['role'] === 'domain_admin'
+            && (int) $target['domain_id'] === (int) $current['user']['domain_id'];
+    }
+
+    /** @return array{user: array<string, mixed>, domain: array<string, mixed>} */
+    private static function requireTarget(Ctx $x, Request $q): array
+    {
+        $current = self::requireAdmin($x, $q);
+        $target = $x->c->users()->findById((int) $q->str('user_id'));
+        if ($target === null) {
+            throw new ApiError(422, 'Neznámý uživatel.');
+        }
+        if ((int) $target['id'] === (int) $current['user']['id']) {
+            throw new ApiError(422, 'Vlastní účet si upravte v záložce Profil.');
+        }
+        if (!self::mayManageUser($current, $target)) {
+            throw new ApiError(403, 'Na tohoto uživatele nemáte práva.');
+        }
+
+        return ['current' => $current, 'target' => $target];
+    }
+
+    /**
+     * GET /web/admin/users?domain_id= — users of one domain.
+     */
+    public static function users(Ctx $x, Request $q): Response
+    {
+        $current = self::requireAdmin($x, $q);
+        $role = (string) $current['user']['role'];
+        $domainId = $role === 'superadmin' ? (int) $q->query('domain_id', 0) : (int) $current['user']['domain_id'];
+        $domain = $x->c->domains()->find($domainId);
+        if ($domain === null) {
+            throw new ApiError(422, 'Neznámá doména.');
+        }
+        $users = [];
+        foreach ($x->c->users()->all($domainId) as $user) {
+            $users[] = [
+                'id' => (int) $user['id'],
+                'username' => (string) $user['username'],
+                'email' => (string) ($user['email'] ?? ''),
+                'role' => (string) $user['role'],
+                'disabled' => (bool) $user['disabled'],
+                'created_at' => (string) $user['created_at'],
+                'is_self' => (int) $user['id'] === (int) $current['user']['id'],
+            ];
+        }
+        usort($users, static fn (array $a, array $b): int => $a['username'] <=> $b['username']);
+
+        return Response::json([
+            'role' => $role,
+            'domain' => ['id' => $domainId, 'host' => (string) $domain['host']],
+            'can_manage_roles' => $role === 'superadmin',
+            'users' => $users,
+        ]);
+    }
+
+    /** POST /web/admin/users — create a user in a domain. */
+    public static function addUser(Ctx $x, Request $q): Response
+    {
+        \Fedijet\Web\Web::assertSameOrigin($x, $q);
+        $current = self::requireAdmin($x, $q);
+        if ((string) $current['user']['role'] === 'superadmin') {
+            $domainId = (int) $q->str('domain_id');
+        } else {
+            // A domain admin can only create users in their own domain;
+            // an explicit different domain is refused, not silently redirected.
+            $domainId = (int) $current['user']['domain_id'];
+            if ($q->str('domain_id') !== '' && (int) $q->str('domain_id') !== $domainId) {
+                throw new ApiError(403, 'Na tuto doménu nemáte práva.');
+            }
+        }
+        if ($x->c->domains()->find($domainId) === null) {
+            throw new ApiError(422, 'Neznámá doména.');
+        }
+        try {
+            $userId = $x->c->users()->add($domainId, $q->str('username'), $q->str('password'));
+        } catch (\InvalidArgumentException $e) {
+            throw new ApiError(422, 'Uživatele nelze vytvořit: ' . $e->getMessage());
+        }
+        \Fedijet\Log\Log::info('admin: user created', [
+            'user_id' => $userId, 'domain_id' => $domainId, 'by' => (int) $current['user']['id'],
+        ]);
+
+        return Response::json(['id' => $userId, 'username' => $q->str('username')]);
+    }
+
+    /** POST /web/admin/users/role — change a user's role (superadmin only). */
+    public static function setUserRole(Ctx $x, Request $q): Response
+    {
+        \Fedijet\Web\Web::assertSameOrigin($x, $q);
+        $ctx = self::requireTarget($x, $q);
+        if ((string) $ctx['current']['user']['role'] !== 'superadmin') {
+            throw new ApiError(403, 'Role může měnit jen superadmin.');
+        }
+        $role = $q->str('role');
+        if (!in_array($role, ['user', 'domain_admin', 'superadmin'], true)) {
+            throw new ApiError(422, 'Neznámá role.');
+        }
+        $x->c->users()->setRole((int) $ctx['target']['id'], $role);
+        \Fedijet\Log\Log::info('admin: user role changed', [
+            'user_id' => (int) $ctx['target']['id'], 'role' => $role, 'by' => (int) $ctx['current']['user']['id'],
+        ]);
+
+        return Response::json(['ok' => true, 'role' => $role]);
+    }
+
+    /** POST /web/admin/users/disabled — enable or disable a user. */
+    public static function setUserDisabled(Ctx $x, Request $q): Response
+    {
+        \Fedijet\Web\Web::assertSameOrigin($x, $q);
+        $ctx = self::requireTarget($x, $q);
+        $disabled = $q->str('disabled') === 'true' || $q->str('disabled') === '1';
+        $x->c->users()->setDisabled((int) $ctx['target']['id'], $disabled);
+        // Disabled users must not keep working sessions or tokens.
+        if ($disabled) {
+            $x->c->db()->execute('DELETE FROM web_sessions WHERE user_id = :u', ['u' => (int) $ctx['target']['id']]);
+            $x->c->db()->execute('DELETE FROM oauth_tokens WHERE user_id = :u', ['u' => (int) $ctx['target']['id']]);
+        }
+        \Fedijet\Log\Log::info('admin: user ' . ($disabled ? 'disabled' : 'enabled'), [
+            'user_id' => (int) $ctx['target']['id'], 'by' => (int) $ctx['current']['user']['id'],
+        ]);
+
+        return Response::json(['ok' => true, 'disabled' => $disabled]);
+    }
+
+    /** POST /web/admin/users/password — set a new password for a user. */
+    public static function setUserPassword(Ctx $x, Request $q): Response
+    {
+        \Fedijet\Web\Web::assertSameOrigin($x, $q);
+        $ctx = self::requireTarget($x, $q);
+        try {
+            $x->c->users()->setPassword((int) $ctx['target']['id'], $q->str('password'));
+        } catch (\InvalidArgumentException $e) {
+            throw new ApiError(422, 'Heslo musí mít alespoň 8 znaků.');
+        }
+        $x->c->db()->execute('DELETE FROM web_sessions WHERE user_id = :u', ['u' => (int) $ctx['target']['id']]);
+        \Fedijet\Log\Log::info('admin: user password set', [
+            'user_id' => (int) $ctx['target']['id'], 'by' => (int) $ctx['current']['user']['id'],
+        ]);
+
+        return Response::json(['ok' => true]);
+    }
+
     /**
      * GET /web/admin/domains — domains this admin may see.
      */
