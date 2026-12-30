@@ -51,6 +51,16 @@
     <h1 id="settings-heading">Nastavení</h1>
     <p class="hint">Přihlášen jako <strong id="settings-who"></strong></p>
 
+    <div class="tabs" role="tablist" aria-label="Části nastavení">
+      <button class="tab" id="tab-profile" type="button" role="tab"
+              aria-controls="panel-profile" aria-selected="true">Profil</button>
+      <button class="tab" id="tab-password" type="button" role="tab"
+              aria-controls="panel-password" aria-selected="false">Změna hesla</button>
+      <button class="tab" id="tab-admin" type="button" role="tab" tabindex="-1"
+              aria-controls="panel-admin" aria-selected="false" hidden>Administrace</button>
+    </div>
+
+    <div id="panel-profile" class="tabpanel" role="tabpanel" aria-labelledby="tab-profile">
     <div class="card">
       <h2>Profil</h2>
       <form id="profile-form" novalidate>
@@ -105,7 +115,9 @@
         <button class="btn btn-primary" type="submit">Uložit profil</button>
       </form>
     </div>
+    </div>
 
+    <div id="panel-password" class="tabpanel hidden" role="tabpanel" aria-labelledby="tab-password">
     <div class="card">
       <h2>Změna hesla</h2>
       <form id="password-form" novalidate>
@@ -127,11 +139,14 @@
       </form>
       <p class="hint">Změnou hesla se ostatní přihlášení na ostatních zařízeních odhlásí.</p>
     </div>
+    </div>
 
-    <div id="admin-section" class="card hidden">
+    <div id="panel-admin" class="tabpanel hidden" role="tabpanel" aria-labelledby="tab-admin">
+    <div id="admin-section" class="card">
       <h2>Administrace</h2>
       <p class="hint">Nastavení serveru ukládaná v databázové konfiguraci. Změny platí okamžitě.</p>
       <div id="admin-groups"></div>
+    </div>
     </div>
   </section>
 

@@ -10,6 +10,38 @@ const views = {
   settings: $('view-settings'),
 };
 
+const tabs = [
+  { id: 'profile', tab: $('tab-profile'), panel: $('panel-profile') },
+  { id: 'password', tab: $('tab-password'), panel: $('panel-password') },
+  { id: 'admin', tab: $('tab-admin'), panel: $('panel-admin') },
+];
+
+function showTab(name) {
+  for (const { id, tab, panel } of tabs) {
+    if (tab.hidden) continue; // the admin tab stays hidden for regular users
+    const active = id === name;
+    tab.setAttribute('aria-selected', String(active));
+    tab.tabIndex = active ? 0 : -1;
+    panel.classList.toggle('hidden', !active);
+  }
+}
+
+for (const { tab } of tabs) {
+  tab.addEventListener('click', () => showTab(tab.id.replace('tab-', '')));
+  tab.addEventListener('keydown', (event) => {
+    if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
+    const visible = tabs.filter((t) => !t.tab.hidden);
+    const index = visible.findIndex((t) => t.tab === tab);
+    const next = event.key === 'ArrowRight'
+      ? visible[(index + 1) % visible.length]
+      : visible[(index - 1 + visible.length) % visible.length];
+    showTab(next.id);
+    next.tab.focus();
+    event.preventDefault();
+  });
+}
+showTab('profile');
+
 const statusEl = $('status');
 let statusTimer = 0;
 
@@ -49,20 +81,19 @@ function show(view) {
 }
 
 async function renderAdmin(profile) {
-  const section = $('admin-section');
+  const tab = $('tab-admin');
   if (profile.role === 'user') {
-    section.classList.add('hidden');
+    tab.hidden = true;
     return;
   }
+  tab.hidden = false;
   let data;
   try {
     data = await api('/web/admin/settings');
   } catch (err) {
-    section.classList.remove('hidden');
     announce(err.message, 'error');
     return;
   }
-  section.classList.remove('hidden');
   const groups = $('admin-groups');
   groups.replaceChildren();
   for (const group of data.groups) {

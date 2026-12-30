@@ -208,6 +208,31 @@ select {
 .admin-group { border-top: 1px solid var(--border); padding-top: 1rem; margin-bottom: 1.5rem; }
 .admin-group h3 { margin: 0 0 .75rem; font-size: 1rem; }
 
+.tabs {
+  display: flex;
+  gap: .25rem;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 1.25rem;
+  overflow-x: auto;
+}
+.tab {
+  font: inherit;
+  color: var(--text-muted);
+  background: transparent;
+  border: none;
+  border-bottom: 2px solid transparent;
+  border-radius: 8px 8px 0 0;
+  padding: .5rem 1rem;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.tab:hover { color: var(--text); }
+.tab[aria-selected="true"] {
+  color: var(--text);
+  border-bottom-color: var(--accent);
+  font-weight: 600;
+}
+
 .hidden { display: none !important; }
 
 @media (max-width: 480px) {
