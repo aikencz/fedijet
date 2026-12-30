@@ -76,7 +76,9 @@ function show(view) {
     views[key].classList.toggle('hidden', key !== view);
   }
   $('logout-btn').classList.toggle('hidden', view !== 'settings');
-  const firstInput = views[view].querySelector('input, button');
+  // Focus the first form control - never the tab buttons, whose focus
+  // ring makes the tab strip look highlighted right after load.
+  const firstInput = views[view].querySelector('input:not([type="file"]):not([type="hidden"]), select, textarea');
   if (firstInput) firstInput.focus();
 }
 
