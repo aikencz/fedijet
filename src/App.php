@@ -152,6 +152,17 @@ final class App
             ]);
 
             return Response::json(['error' => $e->getMessage()], 422);
+        } catch (\Throwable $e) {
+            // Unexpected failures (missing migration, DB outage...) must be
+            // diagnosable from the log and must not leak internals to clients.
+            \Fedijet\Log\Log::error('http: unhandled error', [
+                'method' => $req->method,
+                'path' => $req->path,
+                'error' => $e->getMessage(),
+                'at' => basename($e->getFile()) . ':' . $e->getLine(),
+            ]);
+
+            return Response::json(['error' => 'Na serveru došlo k chybě. Zkuste to později.'], 500);
         }
     }
 }

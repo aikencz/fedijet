@@ -29,7 +29,7 @@ final class Web
         $r->post('/web/password', fn (Ctx $x, Request $q): Response => self::changePassword($x, $q), auth: false);
     }
 
-    /** @return array{user: array<string, mixed>, account: array<string, mixed>}|null */
+    /** @return array{user: array<string, mixed>, account: array<string, mixed>, domain: array<string, mixed>}|null */
     private static function currentUser(Ctx $x, Request $q): ?array
     {
         $raw = $q->cookies()[self::COOKIE] ?? '';
@@ -45,8 +45,9 @@ final class Web
             return null;
         }
         $account = $x->c->accounts()->findByUserId((int) $user['id']);
+        $domain = $x->c->domains()->find((int) $session['domain_id']) ?? $x->domain;
 
-        return ['user' => $user, 'account' => $account];
+        return ['user' => $user, 'account' => $account, 'domain' => $domain];
     }
 
     /** Blocks cross-site form posts (defense in depth with SameSite=Lax). */
@@ -85,11 +86,11 @@ final class Web
     }
 
     /** @return array<string, mixed> */
-    private static function profilePayload(Ctx $x, array $user, array $account): array
+    private static function profilePayload(array $domain, array $user, array $account): array
     {
         return [
             'username' => (string) $user['username'],
-            'domain' => (string) $x->domain['host'],
+            'domain' => (string) $domain['host'],
             'role' => (string) $user['role'],
             'display_name' => (string) ($account['display_name'] ?? ''),
             'note' => (string) ($account['note'] ?? ''),
@@ -101,18 +102,30 @@ final class Web
     private static function login(Ctx $x, Request $q): Response
     {
         self::assertSameOrigin($x, $q);
-        $username = trim($q->str('username'));
+        $username = ltrim(trim($q->str('username')), '@');
         $password = $q->str('password');
-        $user = $x->c->users()->authenticate((int) $x->domain['id'], $username, $password);
+        // Accept "user", "user@domain" and "@user@domain"; the domain
+        // part may point at any other locally-configured domain.
+        $domain = $x->domain;
+        if (str_contains($username, '@')) {
+            [$username, $domainHost] = array_pad(explode('@', $username, 2), 2, '');
+            $domain = $x->c->domains()->findByHost(strtolower($domainHost));
+        }
+        $user = $domain === null
+            ? null
+            : $x->c->users()->authenticate((int) $domain['id'], $username, $password);
         if ($user === null) {
-            \Fedijet\Log\Log::info('web: login failed', ['username' => mb_substr($username, 0, 60)]);
+            \Fedijet\Log\Log::info('web: login failed', [
+                'username' => mb_substr($username, 0, 60),
+                'domain' => $domain['host'] ?? (string) $q->str('username'),
+            ]);
 
             throw new ApiError(401, 'Neplatné přihlašovací údaje.');
         }
-        $session = $x->c->webSessions()->create((int) $user['id'], (int) $x->domain['id']);
+        $session = $x->c->webSessions()->create((int) $user['id'], (int) $domain['id']);
         $account = $x->c->accounts()->findByUserId((int) $user['id']);
 
-        return Response::json(self::profilePayload($x, $user, $account ?? []), 200, [
+        return Response::json(self::profilePayload($domain, $user, $account ?? []), 200, [
             'Set-Cookie' => self::sessionCookie($q, $session['raw'], 30 * 24 * 3600),
         ]);
     }
@@ -137,7 +150,7 @@ final class Web
             throw new ApiError(401, 'Not signed in.');
         }
 
-        return Response::json(self::profilePayload($x, $current['user'], $current['account']));
+        return Response::json(self::profilePayload($current['domain'], $current['user'], $current['account']));
     }
 
     private static function getSettings(Ctx $x, Request $q): Response
@@ -147,7 +160,7 @@ final class Web
             throw new ApiError(401, 'Not signed in.');
         }
 
-        return Response::json(self::profilePayload($x, $current['user'], $current['account']));
+        return Response::json(self::profilePayload($current['domain'], $current['user'], $current['account']));
     }
 
     private static function saveSettings(Ctx $x, Request $q): Response
@@ -171,7 +184,7 @@ final class Web
         );
         $account = $x->c->accounts()->findByUserId((int) $current['user']['id']);
 
-        return Response::json(self::profilePayload($x, $current['user'], $account ?? []));
+        return Response::json(self::profilePayload($current['domain'], $current['user'], $account ?? []));
     }
 
     private static function changePassword(Ctx $x, Request $q): Response
