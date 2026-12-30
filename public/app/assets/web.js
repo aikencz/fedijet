@@ -122,17 +122,6 @@ async function api(path, options = {}) {
   return data;
 }
 
-function show(view) {
-  for (const key of Object.keys(views)) {
-    views[key].classList.toggle('hidden', key !== view);
-  }
-  $('logout-btn').classList.toggle('hidden', view !== 'settings');
-  // Focus the first form control - never the tab buttons, whose focus
-  // ring makes the tab strip look highlighted right after load.
-  const firstInput = views[view].querySelector('input:not([type="file"]):not([type="hidden"]), select, textarea');
-  if (firstInput) firstInput.focus();
-}
-
 async function renderAdmin(profile) {
   const tab = $('ptab-admin');
   if (profile.role === 'user') {
