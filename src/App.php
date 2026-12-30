@@ -18,9 +18,50 @@ final class App
         $this->router = new Router();
         Api\V1::routes($this->router, $this->c);
         \Fedijet\Fed\Fed::routes($this->router);
+        Web\Web::routes($this->router, $this->c);
     }
 
     private static ?string $currentHost = null;
+
+    /**
+     * GET requests for browser navigation (not API/AP/static paths) get the
+     * web client shell; the app then handles routing client-side.
+     */
+    private static function isWebRequest(Request $req): bool
+    {
+        if ($req->method !== 'GET' && $req->method !== 'HEAD') {
+            return false;
+        }
+        $reserved = ['/api/', '/oauth/', '/users/', '/inbox', '/.well-known/', '/nodeinfo',
+            '/media/', '/emoji/', '/admin', '/web/', '/keys'];
+        foreach ($reserved as $prefix) {
+            if ($req->path === rtrim($prefix, '/') || str_starts_with($req->path, $prefix)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static function spaShell(): Response
+    {
+        $file = dirname(__DIR__) . '/public/app/index.html';
+        $html = @file_get_contents($file);
+        if ($html === false) {
+            return Response::text('Web client is not installed.', 404);
+        }
+
+        return new Response(200, $html, [
+            'Content-Type' => 'text/html; charset=utf-8',
+            'Cache-Control' => 'no-store',
+            'Content-Security-Policy' => "default-src 'self'; img-src 'self' data:; "
+                . "style-src 'self'; script-src 'self'; connect-src 'self'; "
+                . "frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+            'X-Content-Type-Options' => 'nosniff',
+            'Referrer-Policy' => 'no-referrer',
+            'X-Frame-Options' => 'DENY',
+        ]);
+    }
 
     /** The request's host, for serializers that need absolute URLs. */
     public static function currentHost(): ?string
@@ -40,8 +81,8 @@ final class App
                 if ($this->router->pathExists($req->path)) {
                     throw new Api\ApiError(405, 'Method not allowed.');
                 }
-                if ($req->path === '/' || $req->path === '') {
-                    return Response::text('Fedijet. The web client will live here.', 200);
+                if (self::isWebRequest($req)) {
+                    return self::spaShell();
                 }
 
                 throw new Api\ApiError(404, 'Record not found.');

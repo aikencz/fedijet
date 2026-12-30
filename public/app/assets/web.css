@@ -1,0 +1,171 @@
+/* Fedijet web client — themeable, dark by default.
+   Themes are defined as token sets on [data-theme]; adding a theme
+   means adding one block, nothing else changes. */
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #14171c;
+  --bg-raised: #1c2027;
+  --bg-input: #232830;
+  --border: #2e343d;
+  --text: #e6e9ee;
+  --text-muted: #9aa3af;
+  --accent: #5b9bd5;
+  --accent-contrast: #0d1117;
+  --accent-hover: #6fabdf;
+  --danger: #d5726c;
+  --success: #6fbf8a;
+  --focus: #8ec1ee;
+  --shadow: 0 10px 30px rgb(0 0 0 / .35);
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg: #f4f6f8;
+  --bg-raised: #ffffff;
+  --bg-input: #ffffff;
+  --border: #d4d9df;
+  --text: #1c2128;
+  --text-muted: #5c6570;
+  --accent: #2563a8;
+  --accent-contrast: #ffffff;
+  --accent-hover: #1d5490;
+  --danger: #b03a34;
+  --success: #217a43;
+  --focus: #14508f;
+  --shadow: 0 10px 30px rgb(20 30 40 / .12);
+}
+
+* { box-sizing: border-box; }
+
+html { height: 100%; }
+
+body {
+  margin: 0;
+  min-height: 100%;
+  background: var(--bg);
+  color: var(--text);
+  font: 16px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition: none !important; animation: none !important; }
+}
+
+:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.skip-link {
+  position: absolute;
+  left: -100vw;
+  top: 0;
+  background: var(--accent);
+  color: var(--accent-contrast);
+  padding: .5rem 1rem;
+  z-index: 10;
+}
+.skip-link:focus { left: 0; }
+
+.topbar {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+  padding: .6rem 1rem;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-raised);
+  position: sticky;
+  top: 0;
+  z-index: 5;
+}
+.brand { color: var(--accent); }
+.brand-name { font-weight: 700; letter-spacing: .02em; }
+.spacer { flex: 1; }
+
+.container {
+  max-width: 34rem;
+  margin: 0 auto;
+  padding: 1.5rem 1rem 4rem;
+}
+
+.card {
+  background: var(--bg-raised);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 1.25rem 1.25rem 1.5rem;
+  margin-bottom: 1.25rem;
+  box-shadow: var(--shadow);
+}
+
+h1 { font-size: 1.4rem; margin: 0 0 .25rem; }
+h2 { font-size: 1.1rem; margin: 0 0 1rem; }
+
+.hint { color: var(--text-muted); margin: .25rem 0 1rem; font-size: .9rem; }
+.domain { color: var(--text); }
+
+.field { margin-bottom: 1rem; }
+.field label { display: block; margin-bottom: .3rem; font-weight: 600; font-size: .92rem; }
+.field input, .field textarea {
+  width: 100%;
+  background: var(--bg-input);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: .55rem .7rem;
+  font: inherit;
+}
+.field textarea { resize: vertical; }
+.field input:focus-visible, .field textarea:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+.field input[aria-invalid="true"], .field textarea[aria-invalid="true"] {
+  border-color: var(--danger);
+}
+.field-hint { color: var(--text-muted); font-size: .82rem; margin: .3rem 0 0; }
+
+.check {
+  display: flex;
+  align-items: baseline;
+  gap: .5rem;
+  margin-bottom: .9rem;
+  cursor: pointer;
+}
+
+.btn {
+  font: inherit;
+  border: 1px solid var(--border);
+  background: var(--bg-input);
+  color: var(--text);
+  border-radius: 8px;
+  padding: .5rem .9rem;
+  cursor: pointer;
+}
+.btn:hover { border-color: var(--accent); }
+.btn:disabled { opacity: .6; cursor: wait; }
+.btn-primary {
+  background: var(--accent);
+  color: var(--accent-contrast);
+  border-color: transparent;
+  font-weight: 600;
+}
+.btn-primary:hover:not(:disabled) { background: var(--accent-hover); }
+.btn-ghost { background: transparent; }
+.btn-block { width: 100%; }
+
+.status {
+  min-height: 1.5rem;
+  margin: 1rem 0 0;
+  font-weight: 600;
+  text-align: center;
+}
+.status[data-kind="error"] { color: var(--danger); }
+.status[data-kind="success"] { color: var(--success); }
+
+.hidden { display: none !important; }
+
+@media (max-width: 480px) {
+  .container { padding: 1rem .75rem 3rem; }
+  .card { padding: 1rem; }
+}

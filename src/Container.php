@@ -43,6 +43,11 @@ final class Container
         return $this->get(Repo\AccountRepo::class, fn (): Repo\AccountRepo => new Repo\AccountRepo($this->db()));
     }
 
+    public function webSessions(): Repo\WebSessionRepo
+    {
+        return $this->get(Repo\WebSessionRepo::class, fn (): Repo\WebSessionRepo => new Repo\WebSessionRepo($this->db()));
+    }
+
     public function statuses(): Repo\StatusRepo
     {
         return $this->get(Repo\StatusRepo::class, fn (): Repo\StatusRepo => new Repo\StatusRepo($this->db()));

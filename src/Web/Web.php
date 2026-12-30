@@ -1,0 +1,209 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Fedijet\Web;
+
+use Fedijet\Api\ApiError;
+use Fedijet\Container;
+use Fedijet\Ctx;
+use Fedijet\Http\Request;
+use Fedijet\Http\Response;
+use Fedijet\Http\Router;
+
+/**
+ * Session-based endpoints for the built-in web client. The API used by
+ * external apps is untouched; these routes only serve the web UI.
+ */
+final class Web
+{
+    private const COOKIE = 'fedijet_session';
+
+    public static function routes(Router $r, Container $c): void
+    {
+        $r->post('/web/login', fn (Ctx $x, Request $q): Response => self::login($x, $q), auth: false);
+        $r->post('/web/logout', fn (Ctx $x, Request $q): Response => self::logout($x, $q), auth: false);
+        $r->get('/web/session', fn (Ctx $x, Request $q): Response => self::session($x, $q), auth: false);
+        $r->get('/web/settings', fn (Ctx $x, Request $q): Response => self::getSettings($x, $q), auth: false);
+        $r->post('/web/settings', fn (Ctx $x, Request $q): Response => self::saveSettings($x, $q), auth: false);
+        $r->post('/web/password', fn (Ctx $x, Request $q): Response => self::changePassword($x, $q), auth: false);
+    }
+
+    /** @return array{user: array<string, mixed>, account: array<string, mixed>}|null */
+    private static function currentUser(Ctx $x, Request $q): ?array
+    {
+        $raw = $q->cookies()[self::COOKIE] ?? '';
+        if ($raw === '' || !preg_match('/^[0-9a-f]{64}$/', $raw)) {
+            return null;
+        }
+        $session = $x->c->webSessions()->findValid($raw);
+        if ($session === null) {
+            return null;
+        }
+        $user = $x->c->users()->findById((int) $session['user_id']);
+        if ($user === null || (bool) $user['disabled']) {
+            return null;
+        }
+        $account = $x->c->accounts()->findByUserId((int) $user['id']);
+
+        return ['user' => $user, 'account' => $account];
+    }
+
+    /** Blocks cross-site form posts (defense in depth with SameSite=Lax). */
+    private static function assertSameOrigin(Ctx $x, Request $q): void
+    {
+        $fetchSite = $q->headers['sec-fetch-site'] ?? '';
+        if ($fetchSite !== '' && $fetchSite !== 'same-origin' && $fetchSite !== 'none') {
+            throw new ApiError(403, 'Cross-site requests are not allowed.');
+        }
+        $origin = $q->headers['origin'] ?? '';
+        if ($origin === '') {
+            return; // same-origin fetches may omit Origin
+        }
+        $originHost = strtolower((string) (parse_url($origin, PHP_URL_HOST) ?? ''));
+        $originPort = parse_url($origin, PHP_URL_PORT);
+        $originCompare = $originHost . ($originPort !== null && !in_array($originPort, [80, 443], true) ? ':' . $originPort : '');
+        if ($originCompare !== $q->host()) {
+            throw new ApiError(403, 'Cross-site requests are not allowed.');
+        }
+    }
+
+    private static function sessionCookie(Request $q, string $value, int $maxAge): string
+    {
+        $parts = [
+            self::COOKIE . '=' . $value,
+            'Path=/',
+            'HttpOnly',
+            'SameSite=Lax',
+            'Max-Age=' . $maxAge,
+        ];
+        if ($q->isSecure()) {
+            $parts[] = 'Secure';
+        }
+
+        return implode('; ', $parts);
+    }
+
+    /** @return array<string, mixed> */
+    private static function profilePayload(Ctx $x, array $user, array $account): array
+    {
+        return [
+            'username' => (string) $user['username'],
+            'domain' => (string) $x->domain['host'],
+            'role' => (string) $user['role'],
+            'display_name' => (string) ($account['display_name'] ?? ''),
+            'note' => (string) ($account['note'] ?? ''),
+            'locked' => (bool) ($account['locked'] ?? false),
+            'bot' => (bool) ($account['bot'] ?? false),
+        ];
+    }
+
+    private static function login(Ctx $x, Request $q): Response
+    {
+        self::assertSameOrigin($x, $q);
+        $username = trim($q->str('username'));
+        $password = $q->str('password');
+        $user = $x->c->users()->authenticate((int) $x->domain['id'], $username, $password);
+        if ($user === null) {
+            \Fedijet\Log\Log::info('web: login failed', ['username' => mb_substr($username, 0, 60)]);
+
+            throw new ApiError(401, 'Neplatné přihlašovací údaje.');
+        }
+        $session = $x->c->webSessions()->create((int) $user['id'], (int) $x->domain['id']);
+        $account = $x->c->accounts()->findByUserId((int) $user['id']);
+
+        return Response::json(self::profilePayload($x, $user, $account ?? []), 200, [
+            'Set-Cookie' => self::sessionCookie($q, $session['raw'], 30 * 24 * 3600),
+        ]);
+    }
+
+    private static function logout(Ctx $x, Request $q): Response
+    {
+        self::assertSameOrigin($x, $q);
+        $raw = $q->cookies()[self::COOKIE] ?? '';
+        if ($raw !== '') {
+            $x->c->webSessions()->delete($raw);
+        }
+
+        return Response::json(['ok' => true], 200, [
+            'Set-Cookie' => self::sessionCookie($q, '', 0),
+        ]);
+    }
+
+    private static function session(Ctx $x, Request $q): Response
+    {
+        $current = self::currentUser($x, $q);
+        if ($current === null) {
+            throw new ApiError(401, 'Not signed in.');
+        }
+
+        return Response::json(self::profilePayload($x, $current['user'], $current['account']));
+    }
+
+    private static function getSettings(Ctx $x, Request $q): Response
+    {
+        $current = self::currentUser($x, $q);
+        if ($current === null) {
+            throw new ApiError(401, 'Not signed in.');
+        }
+
+        return Response::json(self::profilePayload($x, $current['user'], $current['account']));
+    }
+
+    private static function saveSettings(Ctx $x, Request $q): Response
+    {
+        self::assertSameOrigin($x, $q);
+        $current = self::currentUser($x, $q);
+        if ($current === null) {
+            throw new ApiError(401, 'Not signed in.');
+        }
+        $displayName = trim($q->str('display_name'));
+        $note = trim($q->str('note'));
+        if ($displayName === '') {
+            $displayName = (string) $current['user']['username'];
+        }
+        $x->c->accounts()->update(
+            (int) $current['account']['id'],
+            $displayName,
+            $note,
+            $q->str('locked') === 'true' || $q->str('locked') === '1',
+            $q->str('bot') === 'true' || $q->str('bot') === '1'
+        );
+        $account = $x->c->accounts()->findByUserId((int) $current['user']['id']);
+
+        return Response::json(self::profilePayload($x, $current['user'], $account ?? []));
+    }
+
+    private static function changePassword(Ctx $x, Request $q): Response
+    {
+        self::assertSameOrigin($x, $q);
+        $current = self::currentUser($x, $q);
+        if ($current === null) {
+            throw new ApiError(401, 'Not signed in.');
+        }
+        $user = $x->c->users()->authenticate((int) $x->domain['id'], (string) $current['user']['username'], $q->str('current'));
+        if ($user === null) {
+            throw new ApiError(422, 'Současné heslo není správné.');
+        }
+        $next = $q->str('next');
+        if ($next !== $q->str('next_confirm')) {
+            throw new ApiError(422, 'Nová hesla se neshodují.');
+        }
+        if ($next === $q->str('current')) {
+            throw new ApiError(422, 'Nové heslo se musí lišit od současného.');
+        }
+        try {
+            $x->c->users()->setPassword((int) $current['user']['id'], $next);
+        } catch (\InvalidArgumentException $e) {
+            throw new ApiError(422, 'Heslo musí mít alespoň 8 znaků.');
+        }
+        // Sign out everywhere else; this session stays valid.
+        $raw = $q->cookies()[self::COOKIE] ?? '';
+        if ($raw !== '') {
+            $x->c->webSessions()->deleteOthers((int) $current['user']['id'], $raw);
+        }
+        \Fedijet\Log\Log::info('web: password changed', ['user_id' => (int) $current['user']['id']]);
+
+        return Response::json(['ok' => true]);
+    }
+}

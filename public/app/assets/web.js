@@ -1,0 +1,181 @@
+/* Fedijet web client (phase 1: auth + settings).
+   No framework, no external dependencies; everything comes from this server. */
+
+'use strict';
+
+const $ = (id) => document.getElementById(id);
+
+const views = {
+  login: $('view-login'),
+  settings: $('view-settings'),
+};
+
+const statusEl = $('status');
+let statusTimer = 0;
+
+function announce(message, kind = 'success') {
+  clearTimeout(statusTimer);
+  statusEl.textContent = message;
+  statusEl.dataset.kind = kind;
+  statusTimer = setTimeout(() => {
+    statusEl.textContent = '';
+    delete statusEl.dataset.kind;
+  }, 6000);
+}
+
+async function api(path, options = {}) {
+  const res = await fetch(path, {
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'same-origin',
+    ...options,
+  });
+  let data = null;
+  try { data = await res.json(); } catch (e) { /* non-JSON error body */ }
+  if (!res.ok) {
+    const err = new Error((data && data.error) || 'Něco se nepovedlo, zkuste to znovu.');
+    err.status = res.status;
+    throw err;
+  }
+  return data;
+}
+
+function show(view) {
+  for (const key of Object.keys(views)) {
+    views[key].classList.toggle('hidden', key !== view);
+  }
+  $('logout-btn').classList.toggle('hidden', view !== 'settings');
+  const firstInput = views[view].querySelector('input, button');
+  if (firstInput) firstInput.focus();
+}
+
+function renderProfile(profile) {
+  // textContent everywhere — no HTML injection from server data.
+  $('settings-who').textContent = `@${profile.username}@${profile.domain}`;
+  $('profile-display-name').value = profile.display_name || '';
+  $('profile-note').value = profile.note || '';
+  $('profile-locked').checked = !!profile.locked;
+  $('profile-bot').checked = !!profile.bot;
+}
+
+async function boot() {
+  try {
+    const profile = await api('/web/session');
+    renderProfile(profile);
+    show('settings');
+  } catch (err) {
+    if (err.status === 401) {
+      $('login-domain').textContent = location.host;
+      show('login');
+    } else {
+      announce(err.message, 'error');
+      $('login-domain').textContent = location.host;
+      show('login');
+    }
+  }
+}
+
+$('login-form').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const button = $('login-submit');
+  button.disabled = true;
+  try {
+    const profile = await api('/web/login', {
+      method: 'POST',
+      body: JSON.stringify({
+        username: $('login-username').value,
+        password: $('login-password').value,
+      }),
+    });
+    $('login-password').value = '';
+    renderProfile(profile);
+    show('settings');
+    announce(`Přihlášeno jako @${profile.username}.`);
+  } catch (err) {
+    announce(err.message, 'error');
+    $('login-password').focus();
+  } finally {
+    button.disabled = false;
+  }
+});
+
+$('profile-form').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const button = event.submitter || event.target.querySelector('button[type=submit]');
+  button.disabled = true;
+  try {
+    const profile = await api('/web/settings', {
+      method: 'POST',
+      body: JSON.stringify({
+        display_name: $('profile-display-name').value,
+        note: $('profile-note').value,
+        locked: $('profile-locked').checked ? 'true' : 'false',
+        bot: $('profile-bot').checked ? 'true' : 'false',
+      }),
+    });
+    renderProfile(profile);
+    announce('Profil uložen.');
+  } catch (err) {
+    announce(err.message, 'error');
+  } finally {
+    button.disabled = false;
+  }
+});
+
+$('password-form').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const next = $('password-next').value;
+  const confirm = $('password-confirm').value;
+  for (const id of ['password-current', 'password-next', 'password-confirm']) {
+    $(id).removeAttribute('aria-invalid');
+  }
+  if (next !== confirm) {
+    $('password-confirm').setAttribute('aria-invalid', 'true');
+    announce('Nová hesla se neshodují.', 'error');
+    $('password-confirm').focus();
+    return;
+  }
+  if (next.length < 8) {
+    $('password-next').setAttribute('aria-invalid', 'true');
+    announce('Nové heslo musí mít alespoň 8 znaků.', 'error');
+    $('password-next').focus();
+    return;
+  }
+  const button = event.submitter || event.target.querySelector('button[type=submit]');
+  button.disabled = true;
+  try {
+    await api('/web/password', {
+      method: 'POST',
+      body: JSON.stringify({
+        current: $('password-current').value,
+        next,
+        next_confirm: confirm,
+      }),
+    });
+    $('password-current').value = '';
+    $('password-next').value = '';
+    $('password-confirm').value = '';
+    announce('Heslo bylo změněno.');
+  } catch (err) {
+    if (err.status === 422) $('password-current').setAttribute('aria-invalid', 'true');
+    announce(err.message, 'error');
+  } finally {
+    button.disabled = false;
+  }
+});
+
+$('logout-btn').addEventListener('click', async () => {
+  try {
+    await api('/web/logout', { method: 'POST' });
+  } catch (err) { /* even on failure, drop to the login view */ }
+  show('login');
+  announce('Odhlášeno.');
+});
+
+$('theme-toggle').addEventListener('click', () => {
+  const html = document.documentElement;
+  const next = html.dataset.theme === 'light' ? 'dark' : 'light';
+  html.dataset.theme = next;
+  try { localStorage.setItem('fedijet-theme', next); } catch (e) {}
+});
+
+boot();
