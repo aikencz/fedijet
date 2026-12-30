@@ -20,12 +20,15 @@ final class V1
         // Unauthenticated
         $r->get('/api/v1/instance', fn (Ctx $x, Request $q): Response => self::instance($x), auth: false);
         $r->get('/api/v1/instance/extended_description', fn (Ctx $x): Response => self::extendedDescription($x), auth: false);
+        $r->get('/api/v1/instance/domain_blocks', fn (): Response => Response::json([]), auth: false);
+        $r->get('/api/v1/instance/privacy_policy', fn (Ctx $x): Response => self::instancePolicyPage($x, 'instance.privacy_policy'), auth: false);
+        $r->get('/api/v1/instance/terms_of_service', fn (Ctx $x): Response => self::instancePolicyPage($x, 'instance.terms'), auth: false);
         $r->get('/api/v2/instance', fn (Ctx $x, Request $q): Response => self::instanceV2($x), auth: false);
         $r->get('/api/v2/filters', fn (Ctx $x): Response => Response::json([]));
         $r->get('/api/v1/push/subscription', fn (Ctx $x): Response => self::pushSubscriptionStub());
         $r->post('/api/v1/push/subscription', fn (Ctx $x): Response => self::pushSubscriptionStub());
         $r->delete('/api/v1/push/subscription', fn (Ctx $x): Response => Response::json([]));
-        $r->get('/api/v1/instance/peers', fn (): Response => Response::json([]));
+        $r->get('/api/v1/instance/peers', fn (): Response => Response::json([]), auth: false);
         $r->get('/api/v1/custom_emojis', fn (Ctx $x): Response => self::customEmojis($x), auth: false);
         $r->get('/api/v1/filters', fn (Ctx $x): Response => Response::json([]), auth: false);
         $r->post('/api/v1/apps', fn (Ctx $x, Request $q): Response => self::registerApp($c, $q), auth: false);
@@ -1063,6 +1066,17 @@ final class V1
         $limit = min(max((int) $q->str('limit', '20'), 1), 40);
 
         return Response::json($term === '' ? [] : self::searchAccounts($x, $term, $limit));
+    }
+
+    private static function instancePolicyPage(Ctx $x, string $setting): Response
+    {
+        $raw = $x->c->domains()->getSetting(null, $setting, '');
+        $text = is_string($raw) ? trim($raw) : '';
+
+        return Response::json([
+            'updated_at' => (new \DateTimeImmutable('now'))->format('Y-m-d\TH:i:s.000P'),
+            'content' => \Fedijet\Html\Content::render($text),
+        ]);
     }
 
     private static function extendedDescription(Ctx $x): Response
