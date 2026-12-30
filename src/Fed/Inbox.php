@@ -62,7 +62,7 @@ final class Inbox
             $requestHeaders + ['host' => $host],
             function (string $keyId) use ($c, $targetUser, &$keyAccount, &$keyFetchStatus): ?string {
                 $status = 0;
-                $actor = Remote::fetchActor($c, $keyId, null, $targetUser, $status);
+                $actor = Remote::fetchActor($c, preg_replace('/#.*$/', '', $keyId) ?? $keyId, null, $targetUser, $status);
                 $keyFetchStatus = $status;
                 if ($actor === null) {
                     return null;
@@ -100,7 +100,7 @@ final class Inbox
 
             return 401;
         }
-        \Fedijet\Log\Log::debug('inbox: signature verified', ['keyId' => $keyId, 'actor' => (string) ($actorRow['uri'] ?? '')]);
+        \Fedijet\Log\Log::debug('inbox: signature verified', ['keyId' => $keyId, 'actor' => (string) ($keyAccount['uri'] ?? '')]);
 
         // Deduplicate by activity id.
         $activityId = (string) ($activity['id'] ?? '');
@@ -208,13 +208,39 @@ final class Inbox
     /**
      * @param array<string, mixed> $activity @param array<string, mixed> $actorRow
      */
+    /** Actor comparison tolerant to keyId fragments and trailing slashes. */
+    private static function actorMatches(array $activity, array $actorRow): bool
+    {
+        $a = (string) ($activity['actor'] ?? '');
+        $b = (string) ($actorRow['uri'] ?? '');
+        $norm = static function (string $uri): string {
+            $uri = preg_replace('/#.*$/', '', $uri) ?? $uri;
+
+            return rtrim(trim($uri), '/');
+        };
+
+        return $norm($a) === $norm($b) && $a !== '' && $b !== '';
+    }
+
+    private static function actorMismatchWarning(string $type, array $activity, array $actorRow): void
+    {
+        \Fedijet\Log\Log::warning('inbox: actor does not match the signing account', [
+            'type' => $type,
+            'activity_actor' => (string) ($activity['actor'] ?? ''),
+            'signing_account_uri' => (string) ($actorRow['uri'] ?? ''),
+            'actor_type' => gettype($activity['actor'] ?? null),
+        ]);
+    }
+
     private static function handleCreate(Container $c, array $activity, array $actorRow): int
     {
         $note = $activity['object'] ?? null;
         if (!is_array($note) || ($note['type'] ?? '') !== 'Note') {
             return 202;
         }
-        if ((string) ($activity['actor'] ?? '') !== (string) $actorRow['uri']) {
+        if (!self::actorMatches($activity, $actorRow)) {
+            self::actorMismatchWarning('Create', $activity, $actorRow);
+
             return 401;
         }
         $uri = (string) ($note['id'] ?? '');
@@ -335,7 +361,9 @@ final class Inbox
         if (!is_array($note) || ($note['type'] ?? '') !== 'Note') {
             return 202;
         }
-        if ((string) ($activity['actor'] ?? '') !== (string) $actorRow['uri']) {
+        if (!self::actorMatches($activity, $actorRow)) {
+            self::actorMismatchWarning('Create', $activity, $actorRow);
+
             return 401;
         }
         $uri = (string) ($note['id'] ?? '');
@@ -363,7 +391,12 @@ final class Inbox
     private static function handleDelete(Container $c, array $activity, array $actorRow): int
     {
         $objectUri = is_array($activity['object']) ? (string) ($activity['object']['id'] ?? '') : (string) $activity['object'];
-        if ($objectUri === '' || $objectUri !== (string) $actorRow['uri']) {
+        $norm = static function (string $uri): string {
+            $uri = preg_replace('/#.*$/', '', $uri) ?? $uri;
+
+            return rtrim(trim($uri), '/');
+        };
+        if ($objectUri === '' || $norm($objectUri) !== $norm((string) $actorRow['uri'])) {
             $status = $c->db()->queryOne('SELECT id, account_id FROM statuses WHERE uri = :u', ['u' => $objectUri]);
             if ($status !== null && (int) $status['account_id'] === (int) $actorRow['id']) {
                 $c->statuses()->softDelete((int) $status['id']);
