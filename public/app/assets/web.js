@@ -14,6 +14,7 @@ const tabs = [
   { id: 'profile', tab: $('tab-profile'), panel: $('panel-profile') },
   { id: 'password', tab: $('tab-password'), panel: $('panel-password') },
   { id: 'admin', tab: $('tab-admin'), panel: $('panel-admin') },
+  { id: 'domains', tab: $('tab-domains'), panel: $('panel-domains') },
 ];
 
 function showTab(name) {
@@ -90,6 +91,8 @@ async function renderAdmin(profile) {
     return;
   }
   tab.hidden = false;
+  $('tab-domains').hidden = false;
+  renderDomains();
   let data;
   try {
     data = await api('/web/admin/settings');
@@ -160,6 +163,76 @@ async function renderAdmin(profile) {
     card.append(save);
     groups.append(card);
   }
+}
+
+async function renderDomains() {
+  let data;
+  try {
+    data = await api('/web/admin/domains');
+  } catch (err) {
+    announce(err.message, 'error');
+    return;
+  }
+  const list = $('domain-list');
+  list.replaceChildren();
+  for (const domain of data.domains) {
+    const row = document.createElement('div');
+    row.className = 'domain-row';
+    const head = document.createElement('div');
+    head.className = 'domain-head';
+    const name = document.createElement('strong');
+    name.textContent = domain.host;
+    head.append(name);
+    if (domain.is_default) {
+      const badge = document.createElement('span');
+      badge.className = 'badge';
+      badge.textContent = 'výchozí';
+      head.append(badge);
+    }
+    const users = document.createElement('span');
+    users.className = 'domain-users';
+    users.textContent = `${domain.users} ${domain.users === 1 ? 'uživatel' : (domain.users < 5 ? 'uživatelé' : 'uživatelů')}`;
+    head.append(users);
+    row.append(head);
+
+    if (domain.can_edit) {
+      const wrap = document.createElement('div');
+      wrap.className = 'domain-edit';
+      const input = document.createElement('input');
+      input.type = 'url';
+      input.value = domain.base_url || '';
+      input.placeholder = 'https://…';
+      input.setAttribute('aria-label', `Základní URL domény ${domain.host}`);
+      const save = document.createElement('button');
+      save.className = 'btn';
+      save.type = 'button';
+      save.textContent = 'Uložit URL';
+      save.addEventListener('click', async () => {
+        save.disabled = true;
+        try {
+          const res = await api('/web/admin/domains/settings', {
+            method: 'POST',
+            body: JSON.stringify({ domain_id: domain.id, base_url: input.value }),
+          });
+          input.value = res.base_url;
+          announce(`URL domény ${domain.host} uloženo.`);
+        } catch (err) {
+          announce(err.message, 'error');
+        } finally {
+          save.disabled = false;
+        }
+      });
+      wrap.append(input, save);
+      row.append(wrap);
+    } else {
+      const muted = document.createElement('p');
+      muted.className = 'hint';
+      muted.textContent = domain.base_url ? domain.base_url : 'bez nastaveného URL';
+      row.append(muted);
+    }
+    list.append(row);
+  }
+  $('domain-add-form').classList.toggle('hidden', !data.domains.some((d) => d.can_add));
 }
 
 function renderProfile(profile) {
@@ -351,6 +424,26 @@ function wireProfileImage(kind) {
 }
 wireProfileImage('avatar');
 wireProfileImage('header');
+
+$('domain-add-form').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const input = $('domain-add-host');
+  const button = event.submitter || event.target.querySelector('button[type=submit]');
+  button.disabled = true;
+  try {
+    await api('/web/admin/domains', {
+      method: 'POST',
+      body: JSON.stringify({ host: input.value.trim() }),
+    });
+    input.value = '';
+    announce('Doména přidána.');
+    renderDomains();
+  } catch (err) {
+    announce(err.message, 'error');
+  } finally {
+    button.disabled = false;
+  }
+});
 
 $('logout-btn').addEventListener('click', async () => {
   try {

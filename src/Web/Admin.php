@@ -75,6 +75,88 @@ final class Admin
      * GET /web/admin/settings — the settings this admin may edit, with
      * current values, grouped by scope.
      */
+    /**
+     * GET /web/admin/domains — domains this admin may see.
+     */
+    public static function domains(Ctx $x, Request $q): Response
+    {
+        $current = self::requireAdmin($x, $q);
+        $role = (string) $current['user']['role'];
+        $defaultHost = (string) ($x->c->domains()->getSetting(null, 'domain.default') ?? '');
+        $rows = $role === 'superadmin'
+            ? $x->c->domains()->all()
+            : [array_merge($current['domain'], ['id' => (int) $current['domain']['id']])];
+        $out = [];
+        foreach ($rows as $row) {
+            $domainId = (int) $row['id'];
+            $out[] = [
+                'id' => $domainId,
+                'host' => (string) $row['host'],
+                'base_url' => (string) ($x->c->domains()->getSetting($domainId, 'http.base_url', '') ?? ''),
+                'users' => (int) ($x->c->db()->queryOne(
+                    'SELECT count(*) AS n FROM users WHERE domain_id = :d AND disabled = false',
+                    ['d' => $domainId]
+                )['n'] ?? 0),
+                'is_default' => (string) $row['host'] === $defaultHost,
+                'can_edit' => self::mayEdit($current['user'], 'domain', $domainId, $x),
+                'can_add' => false, // only filled for superadmin below
+            ];
+        }
+        foreach ($out as &$entry) {
+            $entry['can_add'] = $role === 'superadmin';
+        }
+
+        return Response::json(['role' => $role, 'domains' => $out]);
+    }
+
+    /** POST /web/admin/domains — create a domain (superadmin only). */
+    public static function addDomain(Ctx $x, Request $q): Response
+    {
+        \Fedijet\Web\Web::assertSameOrigin($x, $q);
+        $current = self::requireAdmin($x, $q);
+        if ((string) $current['user']['role'] !== 'superadmin') {
+            throw new ApiError(403, 'Domény může přidávat jen superadmin.');
+        }
+        $host = strtolower(trim($q->str('host')));
+        if (preg_match('/^(?=.{1,253}$)([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,63}$/', $host) !== 1) {
+            throw new ApiError(422, 'Zadejte platné doménové jméno, např. „moje-domena.cz“.');
+        }
+        if ($x->c->domains()->findByHost($host) !== null) {
+            throw new ApiError(422, 'Doména „' . $host . '“ už je nastavena.');
+        }
+        $id = $x->c->domains()->add($host);
+        \Fedijet\Log\Log::info('admin: domain added', ['host' => $host, 'by' => (int) $current['user']['id']]);
+
+        return Response::json(['id' => $id, 'host' => $host]);
+    }
+
+    /** POST /web/admin/domains/settings — edit a domain's base_url. */
+    public static function saveDomain(Ctx $x, Request $q): Response
+    {
+        \Fedijet\Web\Web::assertSameOrigin($x, $q);
+        $current = self::requireAdmin($x, $q);
+        $domainId = (int) $q->str('domain_id');
+        $domain = $x->c->domains()->find($domainId);
+        if ($domain === null) {
+            throw new ApiError(422, 'Neznámá doména.');
+        }
+        if (!self::mayEdit($current['user'], 'domain', $domainId, $x)) {
+            throw new ApiError(403, 'Na tuto doménu nemáte práva.');
+        }
+        $base = rtrim(trim($q->str('base_url')), '/');
+        $parts = parse_url($base);
+        if (!is_array($parts) || !isset($parts['scheme'], $parts['host']) || !in_array($parts['scheme'], ['http', 'https'], true)) {
+            throw new ApiError(422, 'Zadejte absolutní URL, např. „https://domena.cz“.');
+        }
+        $x->c->domains()->setSetting($domainId, 'http.base_url', $base);
+        \Fedijet\Log\Log::info('admin: domain settings saved', [
+            'domain' => (string) $domain['host'],
+            'by' => (int) $current['user']['id'],
+        ]);
+
+        return Response::json(['domain_id' => $domainId, 'base_url' => $base]);
+    }
+
     public static function settings(Ctx $x, Request $q): Response
     {
         $current = self::requireAdmin($x, $q);

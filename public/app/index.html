@@ -58,6 +58,8 @@
               aria-controls="panel-password" aria-selected="false">Změna hesla</button>
       <button class="tab" id="tab-admin" type="button" role="tab" tabindex="-1"
               aria-controls="panel-admin" aria-selected="false" hidden>Administrace</button>
+      <button class="tab" id="tab-domains" type="button" role="tab" tabindex="-1"
+              aria-controls="panel-domains" aria-selected="false" hidden>Domény</button>
     </div>
 
     <div id="panel-profile" class="tabpanel" role="tabpanel" aria-labelledby="tab-profile">
@@ -148,11 +150,27 @@
     </div>
 
     <div id="panel-admin" class="tabpanel hidden" role="tabpanel" aria-labelledby="tab-admin">
-    <div id="admin-section" class="card">
+        <div id="admin-section" class="card">
       <h2>Administrace</h2>
       <p class="hint">Nastavení serveru ukládaná v databázové konfiguraci. Změny platí okamžitě.</p>
       <div id="admin-groups"></div>
     </div>
+    </div>
+<div id="panel-domains" class="tabpanel hidden" role="tabpanel" aria-labelledby="tab-domains">
+      <div class="card">
+        <h2>Domény</h2>
+        <p class="hint">Domény nakonfigurované na tomto serveru.</p>
+        <div id="domain-list"></div>
+        <form id="domain-add-form" class="hidden" novalidate>
+          <div class="field">
+            <label for="domain-add-host">Nová doména</label>
+            <input id="domain-add-host" type="text" inputmode="url" autocapitalize="none" spellcheck="false"
+                   placeholder="moje-domena.cz">
+            <p class="field-hint">Přidat doménu může jen superadmin.</p>
+          </div>
+          <button class="btn btn-primary" type="submit">Přidat doménu</button>
+        </form>
+      </div>
     </div>
   </section>
 

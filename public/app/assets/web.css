@@ -240,6 +240,21 @@ select {
   border-radius: 8px;
 }
 
+.domain-row { border-top: 1px solid var(--border); padding: .9rem 0; }
+.domain-row:first-child { border-top: none; padding-top: 0; }
+.domain-head { display: flex; align-items: center; gap: .6rem; margin-bottom: .5rem; flex-wrap: wrap; }
+.domain-users { color: var(--text-muted); font-size: .85rem; }
+.domain-edit { display: flex; gap: .5rem; }
+.domain-edit input { flex: 1; min-width: 0; }
+.badge {
+  background: var(--accent);
+  color: var(--accent-contrast);
+  font-size: .72rem;
+  font-weight: 700;
+  border-radius: 999px;
+  padding: .1rem .5rem;
+}
+
 .hidden { display: none !important; }
 
 @media (max-width: 480px) {

@@ -33,6 +33,9 @@ final class Web
         $r->delete('/web/header', fn (Ctx $x, Request $q): Response => self::deleteProfileImage($x, $q, 'header_url'), auth: false);
         $r->get('/web/admin/settings', fn (Ctx $x, Request $q): Response => Admin::settings($x, $q), auth: false);
         $r->post('/web/admin/settings', fn (Ctx $x, Request $q): Response => Admin::save($x, $q), auth: false);
+        $r->get('/web/admin/domains', fn (Ctx $x, Request $q): Response => Admin::domains($x, $q), auth: false);
+        $r->post('/web/admin/domains', fn (Ctx $x, Request $q): Response => Admin::addDomain($x, $q), auth: false);
+        $r->post('/web/admin/domains/settings', fn (Ctx $x, Request $q): Response => Admin::saveDomain($x, $q), auth: false);
     }
 
     /** @return array{user: array<string, mixed>, account: array<string, mixed>, domain: array<string, mixed>}|null */
