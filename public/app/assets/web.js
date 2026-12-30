@@ -1,26 +1,41 @@
-/* Fedijet web client (phase 1: auth + settings).
+/* Fedijet web client: session, profile settings and administration.
    No framework, no external dependencies; everything comes from this server. */
 
 'use strict';
 
 const $ = (id) => document.getElementById(id);
 
-const views = {
-  login: $('view-login'),
-  settings: $('view-settings'),
-};
-
-const tabs = [
-  { id: 'profile', tab: $('tab-profile'), panel: $('panel-profile') },
-  { id: 'password', tab: $('tab-password'), panel: $('panel-password') },
-  { id: 'admin', tab: $('tab-admin'), panel: $('panel-admin') },
-  { id: 'domains', tab: $('tab-domains'), panel: $('panel-domains') },
-  { id: 'users', tab: $('tab-users'), panel: $('panel-users') },
+/* Two-level navigation: primary tabs switch views (user / admin),
+   each view holds its own secondary tablist. */
+const primary = [
+  { id: 'user', tab: $('ptab-user'), view: $('view-user') },
+  { id: 'admin', tab: $('ptab-admin'), view: $('view-admin') },
 ];
 
-function showTab(name) {
-  for (const { id, tab, panel } of tabs) {
-    if (tab.hidden) continue; // the admin tab stays hidden for regular users
+const tabGroups = {
+  user: [
+    { id: 'profile', tab: $('tab-profile'), panel: $('panel-profile') },
+    { id: 'password', tab: $('tab-password'), panel: $('panel-password') },
+  ],
+  admin: [
+    { id: 'config', tab: $('tab-config'), panel: $('panel-config') },
+    { id: 'domains', tab: $('tab-domains'), panel: $('panel-domains') },
+    { id: 'users', tab: $('tab-users'), panel: $('panel-users') },
+  ],
+};
+
+function showPrimary(name) {
+  for (const { id, tab, view } of primary) {
+    if (tab.hidden) continue;
+    const active = id === name;
+    tab.setAttribute('aria-selected', String(active));
+    tab.tabIndex = active ? 0 : -1;
+    view.classList.toggle('hidden', !active);
+  }
+}
+
+function showTab(group, name) {
+  for (const { id, tab, panel } of tabGroups[group]) {
     const active = id === name;
     tab.setAttribute('aria-selected', String(active));
     tab.tabIndex = active ? 0 : -1;
@@ -28,21 +43,54 @@ function showTab(name) {
   }
 }
 
-for (const { tab } of tabs) {
-  tab.addEventListener('click', () => showTab(tab.id.replace('tab-', '')));
+for (const { id, tab } of primary) {
+  tab.addEventListener('click', () => showPrimary(id));
   tab.addEventListener('keydown', (event) => {
     if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
-    const visible = tabs.filter((t) => !t.tab.hidden);
+    const visible = primary.filter((t) => !t.tab.hidden);
     const index = visible.findIndex((t) => t.tab === tab);
     const next = event.key === 'ArrowRight'
       ? visible[(index + 1) % visible.length]
       : visible[(index - 1 + visible.length) % visible.length];
-    showTab(next.id);
+    showPrimary(next.id);
     next.tab.focus();
     event.preventDefault();
   });
 }
-showTab('profile');
+
+for (const [group, tabs] of Object.entries(tabGroups)) {
+  for (const { id, tab } of tabs) {
+    tab.addEventListener('click', () => showTab(group, id));
+    tab.addEventListener('keydown', (event) => {
+      if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
+      const index = tabs.findIndex((t) => t.tab === tab);
+      const next = event.key === 'ArrowRight'
+        ? tabs[(index + 1) % tabs.length]
+        : tabs[(index - 1 + tabs.length) % tabs.length];
+      showTab(group, next.id);
+      next.tab.focus();
+      event.preventDefault();
+    });
+  }
+}
+
+/* Login view is separate; shows without the primary strip. */
+function show(viewName) {
+  const isLogin = viewName === 'login';
+  $('view-login').classList.toggle('hidden', !isLogin);
+  $('primary-tabs').classList.toggle('hidden', isLogin);
+  $('logout-btn').classList.toggle('hidden', isLogin);
+  if (isLogin) {
+    showPrimary('user');
+    showTab('user', 'profile');
+  } else {
+    showPrimary(viewName);
+  }
+  const firstInput = isLogin
+    ? $('view-login').querySelector('input:not([type="file"]):not([type="hidden"]), select, textarea')
+    : document.querySelector('#primary-tabs button:not([hidden])');
+  if (firstInput) firstInput.focus();
+}
 
 const statusEl = $('status');
 let statusTimer = 0;
@@ -86,14 +134,13 @@ function show(view) {
 }
 
 async function renderAdmin(profile) {
-  const tab = $('tab-admin');
+  const tab = $('ptab-admin');
   if (profile.role === 'user') {
     tab.hidden = true;
     return;
   }
   tab.hidden = false;
-  $('tab-domains').hidden = false;
-  $('tab-users').hidden = false;
+  showTab('admin', 'config');
   renderDomains();
   renderUsers();
   let data;
@@ -397,7 +444,8 @@ async function boot() {
     const profile = await api('/web/session');
     renderProfile(profile);
     renderAdmin(profile);
-    show('settings');
+    show('user');
+    showTab('user', 'profile');
   } catch (err) {
     if (err.status === 401) {
       $('login-domain').textContent = location.host;
@@ -425,7 +473,8 @@ $('login-form').addEventListener('submit', async (event) => {
     $('login-password').value = '';
     renderProfile(profile);
     renderAdmin(profile);
-    show('settings');
+    show('user');
+    showTab('user', 'profile');
     announce(`Přihlášeno jako @${profile.username}.`);
   } catch (err) {
     announce(err.message, 'error');
