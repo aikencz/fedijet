@@ -18,7 +18,7 @@ final class MediaRepo
     public function find(int $id): ?array
     {
         return $this->db->queryOne(
-            'SELECT id, domain_id, account_id, status_id, file_name, mime_type, byte_size, description, created_at
+            'SELECT id, domain_id, account_id, status_id, file_name, mime_type, byte_size, description, created_at, remote_url, meta
              FROM media WHERE id = :i',
             ['i' => $id]
         );
@@ -137,10 +137,22 @@ final class MediaRepo
         if ($data === false) {
             throw new \RuntimeException('Cannot read uploaded file.');
         }
+        $meta = new \stdClass();
+        if (str_starts_with($mimeType, 'image/')) {
+            $dims = @getimagesize($tmpPath);
+            if (is_array($dims) && ($dims[0] ?? 0) > 0 && ($dims[1] ?? 0) > 0) {
+                $meta = (object) ['original' => (object) [
+                    'width' => (int) $dims[0],
+                    'height' => (int) $dims[1],
+                    'size' => $dims[0] . 'x' . $dims[1],
+                    'aspect' => (int) $dims[1] === 0 ? 1 : round($dims[0] / $dims[1], 6),
+                ]];
+            }
+        }
         $this->db->execute(
-            'INSERT INTO media (domain_id, account_id, file_name, mime_type, byte_size, description, data)
-             VALUES (:d, :a, :f, :m, :s, :c, decode(:data, \'hex\'))',
-            ['d' => $domainId, 'a' => $accountId, 'f' => mb_substr($fileName, 0, 255), 'm' => $mimeType, 's' => $size, 'c' => $description, 'data' => bin2hex($data)]
+            "INSERT INTO media (domain_id, account_id, file_name, mime_type, byte_size, description, data, meta)
+             VALUES (:d, :a, :f, :m, :s, :c, decode(:data, 'hex'), :meta)",
+            ['d' => $domainId, 'a' => $accountId, 'f' => mb_substr($fileName, 0, 255), 'm' => $mimeType, 's' => $size, 'c' => $description, 'data' => bin2hex($data), 'meta' => json_encode($meta, JSON_UNESCAPED_SLASHES)]
         );
 
         return $this->db->lastInsertId('media_id_seq');
@@ -166,7 +178,7 @@ final class MediaRepo
     public function forStatus(int $statusId): array
     {
         return $this->db->query(
-            'SELECT id, domain_id, account_id, status_id, file_name, mime_type, byte_size, description, created_at, remote_url
+            'SELECT id, domain_id, account_id, status_id, file_name, mime_type, byte_size, description, created_at, remote_url, meta
              FROM media WHERE status_id = :s ORDER BY id',
             ['s' => $statusId]
         );

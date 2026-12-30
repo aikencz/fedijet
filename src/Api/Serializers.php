@@ -258,7 +258,7 @@ final class Serializers
             'preview_url' => "https://{$host}/media/" . (int) $mediaRow['id'],
             'remote_url' => $mediaRow['remote_url'] ?? null,
             'text_url' => null,
-            'meta' => [],
+            'meta' => (object) (json_decode((string) ($mediaRow['meta'] ?? '{}'), true) ?? []),
             'description' => $mediaRow['description'],
             'blurhash' => null,
         ];
