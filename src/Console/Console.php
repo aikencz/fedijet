@@ -54,6 +54,42 @@ final class Console
 
                 return 0;
 
+            case 'deliver:retry':
+                $due = $this->c->db()->query(
+                    'SELECT * FROM delivery_queue WHERE next_attempt <= now() AND attempts < 6 ORDER BY id LIMIT 50'
+                );
+                $sent = 0;
+                $failed = 0;
+                foreach ($due as $row) {
+                    $sender = $this->c->users()->findById((int) $row['sender_user_id']);
+                    if ($sender === null || (bool) $sender['disabled']) {
+                        $this->c->db()->execute('DELETE FROM delivery_queue WHERE id = :i', ['i' => (int) $row['id']]);
+                        continue;
+                    }
+                    $activity = json_decode((string) $row['activity'], true);
+                    if (!is_array($activity)) {
+                        $this->c->db()->execute('DELETE FROM delivery_queue WHERE id = :i', ['i' => (int) $row['id']]);
+                        continue;
+                    }
+                    if (\Fedijet\Fed\Deliver::toInbox($this->c, $activity, $sender, (string) $row['inbox'], requeue: false)) {
+                        $this->c->db()->execute('DELETE FROM delivery_queue WHERE id = :i', ['i' => (int) $row['id']]);
+                        $sent++;
+                    } else {
+                        // Exponential backoff: 5, 10, 20, 40, 80 minutes.
+                        $delay = 5 * (2 ** (int) $row['attempts']);
+                        $this->c->db()->execute(
+                            'UPDATE delivery_queue
+                             SET attempts = attempts + 1, next_attempt = now() + (:m || \' minutes\')::interval
+                             WHERE id = :i',
+                            ['m' => $delay, 'i' => (int) $row['id']]
+                        );
+                        $failed++;
+                    }
+                }
+                echo "Delivery retry: {$sent} delivered, {$failed} still failing, " . (count($due) - $sent - $failed) . " dropped.\n";
+
+                return 0;
+
             case 'schedule:publish':
                 $due = $this->c->statuses()->dueScheduled();
                 $published = 0;

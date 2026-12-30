@@ -41,7 +41,9 @@ final class V1
         $r->patch('/api/v1/accounts/update_credentials', fn (Ctx $x, Request $q): Response => self::updateCredentials($x, $q));
         $r->get('/api/v1/accounts/relationships', fn (Ctx $x, Request $q): Response => self::relationships($x, $q));
         $r->get('/api/v1/accounts/search', fn (Ctx $x, Request $q): Response => self::accountsSearch($x, $q));
+        $r->get('/api/v1/accounts/familiar_followers', fn (Ctx $x, Request $q): Response => self::familiarFollowers($x, $q));
         $r->get('/api/v1/accounts/{id}', fn (Ctx $x, Request $q, array $p): Response => self::getAccount($x, (int) $p['id']));
+        $r->get('/api/v1/accounts/{id}/identity_proofs', fn (Ctx $x, Request $q, array $p): Response => Response::json([]));
         $r->get('/api/v1/accounts/{id}/statuses', fn (Ctx $x, Request $q, array $p): Response => self::accountStatuses($x, $q, (int) $p['id']));
         $r->get('/api/v1/accounts/{id}/followers', fn (Ctx $x, Request $q, array $p): Response => self::accountList($x, 'followers', (int) $p['id']));
         $r->get('/api/v1/accounts/{id}/following', fn (Ctx $x, Request $q, array $p): Response => self::accountList($x, 'following', (int) $p['id']));
@@ -1016,6 +1018,40 @@ final class V1
         }
 
         return $accounts;
+    }
+
+    private static function familiarFollowers(Ctx $x, Request $q): Response
+    {
+        $accountId = $x->requireAccountId();
+        $ids = $q->input('id') ?? $q->query('id');
+        $out = [];
+        foreach (is_array($ids) ? $ids : (is_scalar($ids) ? [$ids] : []) as $targetId) {
+            $targetId = (int) $targetId;
+            if ($x->c->accounts()->find($targetId) === null) {
+                continue;
+            }
+            $rows = $x->c->db()->query(
+                'SELECT a.*, a.username, a.host AS domain_host
+                 FROM follows their_followers
+                 JOIN accounts a ON a.id = their_followers.account_id
+                 WHERE their_followers.target_account_id = :t
+                   AND a.disabled = false
+                   AND EXISTS (SELECT 1 FROM follows mine
+                               WHERE mine.account_id = :me AND mine.target_account_id = a.id AND mine.pending = false)
+                 ORDER BY a.id
+                 LIMIT 3',
+                ['t' => $targetId, 'me' => $accountId]
+            );
+            $out[] = [
+                'id' => (string) $targetId,
+                'accounts' => array_map(
+                    fn (array $r): array => $x->c->serializers()->account($r, $accountId, $x->domain['host']),
+                    $rows
+                ),
+            ];
+        }
+
+        return Response::json($out);
     }
 
     private static function accountsSearch(Ctx $x, Request $q): Response

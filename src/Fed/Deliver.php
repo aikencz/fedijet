@@ -17,7 +17,7 @@ final class Deliver
      *
      * @param array<string, mixed> $activity
      */
-    public static function toInbox(Container $c, array $activity, array $senderUser, string $inboxUrl): bool
+    public static function toInbox(Container $c, array $activity, array $senderUser, string $inboxUrl, bool $requeue = true): bool
     {
         $privateKey = (string) ($senderUser['private_key'] ?? '');
         if ($privateKey === '') {
@@ -52,7 +52,7 @@ final class Deliver
             'sender' => $senderUser['username'] ?? null,
         ]);
         $res = Http::send('POST', $inboxUrl, $headers, $body);
-        if ($res['status'] >= 300) {
+        if ($res['status'] === 0 || $res['status'] >= 300) {
             \Fedijet\Log\Log::warning('delivery: remote inbox rejected activity', [
                 'inbox' => $inboxUrl,
                 'http' => $res['status'],
@@ -60,6 +60,10 @@ final class Deliver
                 'id' => (string) ($activity['id'] ?? ''),
                 'response' => mb_substr($res['body'], 0, 300),
             ]);
+            if ($requeue) {
+                self::enqueue($c, $inboxUrl, $activity, (int) $senderUser['id'],
+                    $res['status'] === 0 ? 'network failure' : 'http ' . $res['status']);
+            }
 
             return false;
         }
@@ -70,6 +74,22 @@ final class Deliver
         ]);
 
         return true;
+    }
+
+    /** @param array<string, mixed> $activity */
+    private static function enqueue(Container $c, string $inboxUrl, array $activity, int $senderUserId, string $error): void
+    {
+        $c->db()->execute(
+            'INSERT INTO delivery_queue (inbox, activity, sender_user_id, last_error)
+             VALUES (:i, :a, :u, :e)',
+            [
+                'i' => $inboxUrl,
+                'a' => json_encode($activity, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE),
+                'u' => $senderUserId,
+                'e' => $error,
+            ]
+        );
+        \Fedijet\Log\Log::info('delivery: queued for retry', ['inbox' => $inboxUrl, 'error' => $error]);
     }
 
     /**
