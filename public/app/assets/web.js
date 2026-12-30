@@ -48,6 +48,86 @@ function show(view) {
   if (firstInput) firstInput.focus();
 }
 
+async function renderAdmin(profile) {
+  const section = $('admin-section');
+  if (profile.role === 'user') {
+    section.classList.add('hidden');
+    return;
+  }
+  let data;
+  try {
+    data = await api('/web/admin/settings');
+  } catch (err) {
+    section.classList.remove('hidden');
+    announce(err.message, 'error');
+    return;
+  }
+  section.classList.remove('hidden');
+  const groups = $('admin-groups');
+  groups.replaceChildren();
+  for (const group of data.groups) {
+    if (group.settings.length === 0) continue;
+    const card = document.createElement('div');
+    card.className = 'admin-group';
+    const heading = document.createElement('h3');
+    heading.textContent = group.title;
+    card.append(heading);
+    const inputs = [];
+    for (const setting of group.settings) {
+      const field = document.createElement('div');
+      field.className = 'field';
+      const label = document.createElement('label');
+      label.textContent = setting.label;
+      label.htmlFor = `admin-${setting.key}`;
+      let input;
+      if (setting.type === 'lines' || setting.type === 'hostmap') {
+        input = document.createElement('textarea');
+        input.rows = setting.type === 'hostmap' ? 4 : 5;
+      } else {
+        input = document.createElement('input');
+        input.type = setting.type === 'int' ? 'number' : 'text';
+        input.inputMode = setting.type === 'int' ? 'numeric' : undefined;
+        if (setting.type === 'int') { input.min = '0'; input.step = '1'; }
+      }
+      input.id = `admin-${setting.key}`;
+      input.value = setting.value;
+      field.append(label, input);
+      card.append(field);
+      inputs.push({ setting, input });
+    }
+    const save = document.createElement('button');
+    save.className = 'btn btn-primary';
+    save.type = 'button';
+    save.textContent = 'Uložit';
+    save.addEventListener('click', async () => {
+      save.disabled = true;
+      let saved = 0;
+      try {
+        for (const { setting, input } of inputs) {
+          const res = await api('/web/admin/settings', {
+            method: 'POST',
+            body: JSON.stringify({
+              key: setting.key,
+              scope: setting.scope,
+              domain_id: group.domain_id ?? null,
+              value: input.value,
+            }),
+          });
+          input.value = res.value;
+          saved++;
+        }
+        announce(`Uloženo (${saved} ${saved === 1 ? 'nastavení' : 'nastavení'}).`);
+      } catch (err) {
+        announce(err.message, 'error');
+      } finally {
+        save.disabled = false;
+      }
+    });
+    card.append(save);
+    groups.append(card);
+  }
+}
+
 function renderProfile(profile) {
   // textContent everywhere — no HTML injection from server data.
   $('settings-who').textContent = `@${profile.username}@${profile.domain}`;
@@ -76,6 +156,7 @@ async function boot() {
   try {
     const profile = await api('/web/session');
     renderProfile(profile);
+    renderAdmin(profile);
     show('settings');
   } catch (err) {
     if (err.status === 401) {
@@ -103,6 +184,7 @@ $('login-form').addEventListener('submit', async (event) => {
     });
     $('login-password').value = '';
     renderProfile(profile);
+    renderAdmin(profile);
     show('settings');
     announce(`Přihlášeno jako @${profile.username}.`);
   } catch (err) {

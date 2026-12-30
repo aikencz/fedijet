@@ -205,6 +205,9 @@ select {
   width: 100%;
 }
 
+.admin-group { border-top: 1px solid var(--border); padding-top: 1rem; margin-bottom: 1.5rem; }
+.admin-group h3 { margin: 0 0 .75rem; font-size: 1rem; }
+
 .hidden { display: none !important; }
 
 @media (max-width: 480px) {

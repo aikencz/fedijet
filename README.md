@@ -109,6 +109,22 @@ signed-in account's profile settings.
   serializer and the ActivityPub actor document pick them up
   automatically (icon/image in the Person document).
 
+## Administration (web)
+
+The web client shows an administration section based on the signed-in
+user's role:
+
+- superadmin: global server settings plus the visited domain's settings
+- domain_admin: only the settings of their own domain
+- user: no administration (hidden, endpoints answer 403)
+
+Settings live in the DB config (config table) and take effect
+immediately. Editable keys with validation: instance.description,
+instance.privacy_policy, instance.terms, instance.rules, status.max_chars,
+media.proxy_cache_ttl_hours, media.proxy_cache_max_mb, domain.default,
+fed.host_map (global) and http.base_url (per domain). All changes are
+logged (`admin: setting saved` with the acting user).
+
 ## Media proxy cache limits
 
 Remote attachments are proxied through this instance and cached in the

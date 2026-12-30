@@ -31,10 +31,12 @@ final class Web
         $r->post('/web/header', fn (Ctx $x, Request $q): Response => self::uploadProfileImage($x, $q, 'header_url'), auth: false);
         $r->delete('/web/avatar', fn (Ctx $x, Request $q): Response => self::deleteProfileImage($x, $q, 'avatar_url'), auth: false);
         $r->delete('/web/header', fn (Ctx $x, Request $q): Response => self::deleteProfileImage($x, $q, 'header_url'), auth: false);
+        $r->get('/web/admin/settings', fn (Ctx $x, Request $q): Response => Admin::settings($x, $q), auth: false);
+        $r->post('/web/admin/settings', fn (Ctx $x, Request $q): Response => Admin::save($x, $q), auth: false);
     }
 
     /** @return array{user: array<string, mixed>, account: array<string, mixed>, domain: array<string, mixed>}|null */
-    private static function currentUser(Ctx $x, Request $q): ?array
+    public static function currentUser(Ctx $x, Request $q): ?array
     {
         $raw = $q->cookies()[self::COOKIE] ?? '';
         if ($raw === '' || !preg_match('/^[0-9a-f]{64}$/', $raw)) {
@@ -55,7 +57,7 @@ final class Web
     }
 
     /** Blocks cross-site form posts (defense in depth with SameSite=Lax). */
-    private static function assertSameOrigin(Ctx $x, Request $q): void
+    public static function assertSameOrigin(Ctx $x, Request $q): void
     {
         $fetchSite = $q->headers['sec-fetch-site'] ?? '';
         if ($fetchSite !== '' && $fetchSite !== 'same-origin' && $fetchSite !== 'none') {
