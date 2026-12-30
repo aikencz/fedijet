@@ -94,6 +94,7 @@ final class Request
 
     public static function fromGlobals(): self
     {
+        $method = (string) ($_SERVER['REQUEST_METHOD'] ?? 'GET');
         $uri = parse_url((string) ($_SERVER['REQUEST_URI'] ?? '/'));
         /** @var array<string, string> $query */
         $query = [];
@@ -139,7 +140,7 @@ final class Request
         }
 
         return new self(
-            (string) ($_SERVER['REQUEST_METHOD'] ?? 'GET'),
+            $method,
             (string) ($uri['path'] ?? '/'),
             $query,
             $body,
