@@ -50,6 +50,13 @@ final class App
         if ($html === false) {
             return Response::text('Web client is not installed.', 404);
         }
+        // Browsers may keep statically-served assets in heuristic caches;
+        // point the shell at a fresh URL whenever the files change.
+        foreach (['web.css', 'web.js'] as $asset) {
+            $assetFile = dirname(__DIR__) . '/public/app/assets/' . $asset;
+            $version = (string) (@filemtime($assetFile) ?: '1');
+            $html = str_replace("/app/assets/{$asset}", "/app/assets/{$asset}?v={$version}", $html);
+        }
 
         return new Response(200, $html, [
             'Content-Type' => 'text/html; charset=utf-8',
