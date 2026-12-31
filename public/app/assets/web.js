@@ -78,7 +78,7 @@ for (const [group, tabs] of Object.entries(tabGroups)) {
 function show(viewName) {
   const isLogin = viewName === 'login';
   $('view-login').classList.toggle('hidden', !isLogin);
-  $('primary-tabs').classList.toggle('hidden', isLogin);
+  $('primary-tabs').hidden = isLogin;
   $('logout-btn').classList.toggle('hidden', isLogin);
   if (isLogin) {
     showPrimary('user');
