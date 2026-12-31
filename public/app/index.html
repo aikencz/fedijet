@@ -47,7 +47,12 @@
     </form>
 
     <form id="reset-form" class="hidden" novalidate>
-      <p class="hint">Zadejte e-mailovou adresu svého účtu. Pokud je nastavená, pošleme na ni odkaz pro přihlášení.</p>
+      <p class="hint">Zadejte své uživatelské jméno a e-mailovou adresu. Pokud adresa u účtu nastavená je, pošleme na ni odkaz pro přihlášení.</p>
+      <div class="field">
+        <label for="reset-username">Uživatelské jméno</label>
+        <input id="reset-username" name="username" type="text" autocomplete="username"
+               autocapitalize="none" spellcheck="false" required>
+      </div>
       <div class="field">
         <label for="reset-email">E-mailová adresa</label>
         <input id="reset-email" name="email" type="email" autocomplete="email"

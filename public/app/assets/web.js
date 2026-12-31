@@ -78,12 +78,11 @@ for (const [group, tabs] of Object.entries(tabGroups)) {
 function show(viewName) {
   const isLogin = viewName === 'login';
   $('view-login').classList.toggle('hidden', !isLogin);
+  $('view-user').classList.toggle('hidden', isLogin);
+  $('view-admin').classList.toggle('hidden', isLogin);
   $('primary-tabs').hidden = isLogin;
   $('logout-btn').classList.toggle('hidden', isLogin);
-  if (isLogin) {
-    showPrimary('user');
-    showTab('user', 'profile');
-  } else {
+  if (!isLogin) {
     showPrimary(viewName);
   }
   const firstInput = isLogin
@@ -488,9 +487,10 @@ $('reset-back').addEventListener('click', () => showResetForm(false));
 
 $('reset-form').addEventListener('submit', async (event) => {
   event.preventDefault();
+  const username = $('reset-username').value.trim();
   const email = $('reset-email').value.trim();
-  if (!email) {
-    announce('Zadejte e-mailovou adresu.', 'error');
+  if (!username || !email) {
+    announce('Zadejte uživatelské jméno i e-mailovou adresu.', 'error');
     return;
   }
   const button = $('reset-submit');
@@ -498,7 +498,7 @@ $('reset-form').addEventListener('submit', async (event) => {
   try {
     await api('/web/password/forgot', {
       method: 'POST',
-      body: JSON.stringify({ email }),
+      body: JSON.stringify({ username, email }),
     });
     announce('Pokud je adresa u účtu nastavená, poslali jsme na ni odkaz pro přihlášení.');
     showResetForm(false);

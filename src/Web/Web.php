@@ -157,30 +157,42 @@ final class Web
     private static function forgotPassword(Ctx $x, Request $q): Response
     {
         self::assertSameOrigin($x, $q);
+        // Same handle formats as login: "user", "user@domain", "@user@domain".
+        $username = ltrim(trim($q->str('username')), '@');
         $email = strtolower(trim($q->str('email')));
-        if ($email !== '' && filter_var($email, FILTER_VALIDATE_EMAIL) !== false) {
-            $user = $x->c->db()->queryOne(
-                'SELECT * FROM users WHERE lower(email) = :e AND disabled = false ORDER BY id LIMIT 1',
-                ['e' => $email]
-            );
-            if ($user !== null) {
-                $days = self::globalSetting($x, 'web.password_reset_days');
-                $days = is_numeric($days) ? max(1, (int) $days) : 1;
-                $reset = $x->c->passwordResets()->create((int) $user['id'], $days * 24);
-                // Link to the user's own domain, not whichever host the form
-                // was submitted from.
-                $domain = $x->c->domains()->find((int) $user['domain_id']);
-                $host = (string) ($domain['host'] ?? $q->host());
-                $scheme = $q->isSecure() ? 'https' : 'http';
-                $link = "{$scheme}://{$host}/password-reset?token={$reset['raw']}";
-                $body = "Dobrý den,\n\n"
-                    . "Vyžádali jste si odkaz pro přihlášení k účtu {$user['username']} na {$host}.\n"
-                    . "Odkaz je platný {$days} " . ($days === 1 ? 'den' : 'dní')
-                    . " a lze ho použít jen jednou:\n\n"
-                    . "{$link}\n\n"
-                    . "Pokud jste si odkaz nevyžádal, můžete tento e-mail ignorovat.\n\nFedijet";
-                Mail::send($x->c, $email, 'Fedijet: odkaz pro přihlášení', $body, $host);
-                \Fedijet\Log\Log::info('web: password reset link issued', ['user_id' => (int) $user['id']]);
+        if ($username !== '' && $email !== '' && filter_var($email, FILTER_VALIDATE_EMAIL) !== false) {
+            $domain = $x->domain;
+            if (str_contains($username, '@')) {
+                [$username, $domainHost] = array_pad(explode('@', $username, 2), 2, '');
+                $domain = $x->c->domains()->findByHost(strtolower($domainHost));
+            }
+            if ($domain !== null) {
+                // The address may be shared by several accounts; identify the
+                // user by domain + username and confirm the address matches.
+                $user = $x->c->db()->queryOne(
+                    'SELECT * FROM users
+                     WHERE domain_id = :d AND lower(username) = lower(:u)
+                       AND lower(email) = :e AND disabled = false',
+                    ['d' => (int) $domain['id'], 'u' => $username, 'e' => $email]
+                );
+                if ($user !== null) {
+                    $days = self::globalSetting($x, 'web.password_reset_days');
+                    $days = is_numeric($days) ? max(1, (int) $days) : 1;
+                    $reset = $x->c->passwordResets()->create((int) $user['id'], $days * 24);
+                    // Link to the user's own domain, not whichever host the
+                    // form was submitted from.
+                    $host = (string) ($domain['host'] ?? $q->host());
+                    $scheme = $q->isSecure() ? 'https' : 'http';
+                    $link = "{$scheme}://{$host}/password-reset?token={$reset['raw']}";
+                    $body = "Dobrý den,\n\n"
+                        . "Vyžádali jste si odkaz pro přihlášení k účtu {$user['username']} na {$host}.\n"
+                        . "Odkaz je platný {$days} " . ($days === 1 ? 'den' : 'dní')
+                        . " a lze ho použít jen jednou:\n\n"
+                        . "{$link}\n\n"
+                        . "Pokud jste si odkaz nevyžádal, můžete tento e-mail ignorovat.\n\nFedijet";
+                    Mail::send($x->c, $email, 'Fedijet: odkaz pro přihlášení', $body, $host);
+                    \Fedijet\Log\Log::info('web: password reset link issued', ['user_id' => (int) $user['id']]);
+                }
             }
         }
         // Always the same answer — never reveal which addresses exist.
