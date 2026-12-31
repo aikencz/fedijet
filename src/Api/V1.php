@@ -78,6 +78,7 @@ final class V1
         $r->get('/api/v1/featured_tags', fn (Ctx $x): Response => self::featuredTags($x, null));
         $r->post('/api/v1/featured_tags', fn (Ctx $x, Request $q): Response => self::addFeaturedTag($x, $q));
         $r->delete('/api/v1/featured_tags/{id}', fn (Ctx $x, Request $q, array $p): Response => self::removeFeaturedTag($x, (int) $p['id']));
+        $r->get('/api/v1/directory', fn (Ctx $x, Request $q): Response => self::directory($x, $q));
 
         // Statuses
         $r->post('/api/v1/statuses', fn (Ctx $x, Request $q): Response => self::postStatus($x, $q));
@@ -365,6 +366,33 @@ final class V1
     {
         $accountId = $x->requireAccountId();
         $rows = $kind === 'followers' ? $x->c->accounts()->followersOf($id) : $x->c->accounts()->followingOf($id);
+        $out = array_map(fn (array $r): array => $x->c->serializers()->account($r, $accountId, $x->domain['host']), $rows);
+
+        return Response::json($out);
+    }
+
+    /** GET /api/v1/directory — profile directory of accounts on this domain. */
+    private static function directory(Ctx $x, Request $q): Response
+    {
+        $accountId = $x->requireAccountId();
+        $limit = min(80, max(1, (int) $q->str('limit', '40')));
+        $offset = max(0, (int) $q->str('offset', '0'));
+        // "new" lists fresh accounts; "active" (default) puts recent posters first.
+        $order = $q->str('order') === 'new'
+            ? 'a.created_at DESC, a.id DESC'
+            : 'COALESCE(s.last_status_at, a.created_at) DESC, a.id DESC';
+        $rows = $x->c->db()->query(
+            "SELECT a.*, s.last_status_at
+             FROM accounts a
+             LEFT JOIN (
+                 SELECT account_id, MAX(created_at) AS last_status_at
+                 FROM statuses GROUP BY account_id
+             ) s ON s.account_id = a.id
+             WHERE a.domain_id = :d AND a.is_remote = false
+             ORDER BY {$order}
+             LIMIT :l OFFSET :o",
+            ['d' => (int) $x->domain['id'], 'l' => $limit, 'o' => $offset]
+        );
         $out = array_map(fn (array $r): array => $x->c->serializers()->account($r, $accountId, $x->domain['host']), $rows);
 
         return Response::json($out);
