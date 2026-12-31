@@ -43,6 +43,18 @@
         <input id="login-password" name="password" type="password" autocomplete="current-password" required>
       </div>
       <button id="login-submit" class="btn btn-primary btn-block" type="submit">Přihlásit se</button>
+      <button id="login-forgot" class="btn btn-ghost btn-block" type="button">Zapomenuté heslo</button>
+    </form>
+
+    <form id="reset-form" class="hidden" novalidate>
+      <p class="hint">Zadejte e-mailovou adresu svého účtu. Pokud je nastavená, pošleme na ni odkaz pro přihlášení.</p>
+      <div class="field">
+        <label for="reset-email">E-mailová adresa</label>
+        <input id="reset-email" name="email" type="email" autocomplete="email"
+               autocapitalize="none" spellcheck="false" required>
+      </div>
+      <button id="reset-submit" class="btn btn-primary btn-block" type="submit">Poslat odkaz</button>
+      <button id="reset-back" class="btn btn-ghost btn-block" type="button">Zpět na přihlášení</button>
     </form>
   </section>
 

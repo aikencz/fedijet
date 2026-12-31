@@ -48,6 +48,11 @@ final class Container
         return $this->get(Repo\WebSessionRepo::class, fn (): Repo\WebSessionRepo => new Repo\WebSessionRepo($this->db()));
     }
 
+    public function passwordResets(): Repo\PasswordResetRepo
+    {
+        return $this->get(Repo\PasswordResetRepo::class, fn (): Repo\PasswordResetRepo => new Repo\PasswordResetRepo($this->db()));
+    }
+
     public function statuses(): Repo\StatusRepo
     {
         return $this->get(Repo\StatusRepo::class, fn (): Repo\StatusRepo => new Repo\StatusRepo($this->db()));

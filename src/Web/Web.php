@@ -22,6 +22,8 @@ final class Web
     public static function routes(Router $r, Container $c): void
     {
         $r->post('/web/login', fn (Ctx $x, Request $q): Response => self::login($x, $q), auth: false);
+        $r->post('/web/password/forgot', fn (Ctx $x, Request $q): Response => self::forgotPassword($x, $q), auth: false);
+        $r->get('/password-reset', fn (Ctx $x, Request $q): Response => self::passwordReset($x, $q), auth: false);
         $r->post('/web/logout', fn (Ctx $x, Request $q): Response => self::logout($x, $q), auth: false);
         $r->get('/web/session', fn (Ctx $x, Request $q): Response => self::session($x, $q), auth: false);
         $r->get('/web/settings', fn (Ctx $x, Request $q): Response => self::getSettings($x, $q), auth: false);
@@ -78,7 +80,10 @@ final class Web
         $originHost = strtolower((string) (parse_url($origin, PHP_URL_HOST) ?? ''));
         $originPort = parse_url($origin, PHP_URL_PORT);
         $originCompare = $originHost . ($originPort !== null && !in_array($originPort, [80, 443], true) ? ':' . $originPort : '');
-        if ($originCompare !== $q->host()) {
+        // Compare against the full Host header (port included); host()
+        // strips the port, which would break non-standard-port setups.
+        $requestHost = strtolower((string) ($q->headers['host'] ?? ''));
+        if ($originCompare !== '' && $originCompare !== $requestHost) {
             throw new ApiError(403, 'Cross-site requests are not allowed.');
         }
     }
@@ -146,6 +151,75 @@ final class Web
         return Response::json(self::profilePayload($domain, $user, $account ?? []), 200, [
             'Set-Cookie' => self::sessionCookie($q, $session['raw'], 30 * 24 * 3600),
         ]);
+    }
+
+    /** POST /web/password/forgot — e-mail a single-use login link. */
+    private static function forgotPassword(Ctx $x, Request $q): Response
+    {
+        self::assertSameOrigin($x, $q);
+        $email = strtolower(trim($q->str('email')));
+        if ($email !== '' && filter_var($email, FILTER_VALIDATE_EMAIL) !== false) {
+            $user = $x->c->db()->queryOne(
+                'SELECT * FROM users WHERE lower(email) = :e AND disabled = false ORDER BY id LIMIT 1',
+                ['e' => $email]
+            );
+            if ($user !== null) {
+                $days = self::globalSetting($x, 'web.password_reset_days');
+                $days = is_numeric($days) ? max(1, (int) $days) : 1;
+                $reset = $x->c->passwordResets()->create((int) $user['id'], $days * 24);
+                // Link to the user's own domain, not whichever host the form
+                // was submitted from.
+                $domain = $x->c->domains()->find((int) $user['domain_id']);
+                $host = (string) ($domain['host'] ?? $q->host());
+                $scheme = $q->isSecure() ? 'https' : 'http';
+                $link = "{$scheme}://{$host}/password-reset?token={$reset['raw']}";
+                $body = "Dobrý den,\n\n"
+                    . "Vyžádali jste si odkaz pro přihlášení k účtu {$user['username']} na {$host}.\n"
+                    . "Odkaz je platný {$days} " . ($days === 1 ? 'den' : 'dní')
+                    . " a lze ho použít jen jednou:\n\n"
+                    . "{$link}\n\n"
+                    . "Pokud jste si odkaz nevyžádal, můžete tento e-mail ignorovat.\n\nFedijet";
+                Mail::send($x->c, $email, 'Fedijet: odkaz pro přihlášení', $body, $host);
+                \Fedijet\Log\Log::info('web: password reset link issued', ['user_id' => (int) $user['id']]);
+            }
+        }
+        // Always the same answer — never reveal which addresses exist.
+        return Response::json(['ok' => true]);
+    }
+
+    /** GET /password-reset?token=... — consume the link, sign in, redirect. */
+    private static function passwordReset(Ctx $x, Request $q): Response
+    {
+        $token = (string) ($q->query('token') ?? '');
+        $userId = preg_match('/^[0-9a-f]{64}$/', $token) === 1
+            ? $x->c->passwordResets()->consume($token)
+            : null;
+        $user = $userId !== null ? $x->c->users()->findById($userId) : null;
+        if ($user === null || (bool) $user['disabled']) {
+            \Fedijet\Log\Log::info('web: password reset link invalid or expired');
+
+            return new Response(302, '', ['Location' => '/?reset=invalid']);
+        }
+        $session = $x->c->webSessions()->create((int) $user['id'], (int) $user['domain_id']);
+        \Fedijet\Log\Log::info('web: password reset link used', ['user_id' => (int) $user['id']]);
+
+        return new Response(302, '', [
+            'Location' => '/',
+            'Set-Cookie' => self::sessionCookie($q, $session['raw'], 30 * 24 * 3600),
+        ]);
+    }
+
+    private static function globalSetting(Ctx $x, string $key): mixed
+    {
+        $row = $x->c->db()->queryOne(
+            'SELECT value FROM config WHERE domain_id = 0 AND key = :k',
+            ['k' => $key]
+        );
+        if ($row === null) {
+            return null;
+        }
+
+        return json_decode((string) $row['value'], true);
     }
 
     private static function logout(Ctx $x, Request $q): Response

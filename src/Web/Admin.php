@@ -30,6 +30,8 @@ final class Admin
         ['key' => 'media.proxy_cache_ttl_hours', 'scope' => 'global', 'type' => 'int', 'label' => 'TTL proxy cache médií (hodiny, 0 = bez expirace)', 'default' => 720],
         ['key' => 'media.proxy_cache_max_mb', 'scope' => 'global', 'type' => 'int', 'label' => 'Maximální objem proxy cache médií (MB, 0 = bez limitu)', 'default' => 512],
         ['key' => 'domain.default', 'scope' => 'global', 'type' => 'domain', 'label' => 'Výchozí doména', 'default' => ''],
+        ['key' => 'web.password_reset_days', 'scope' => 'global', 'type' => 'int', 'label' => 'Platnost odkazu pro obnovu hesla (dny)', 'default' => 1],
+        ['key' => 'web.mail_from', 'scope' => 'global', 'type' => 'text', 'label' => 'Adresa odesílatele e-mailů', 'default' => ''],
         ['key' => 'fed.host_map', 'scope' => 'global', 'type' => 'hostmap', 'label' => 'Mapa hostů federace (doména → URL)', 'default' => []],
         ['key' => 'http.base_url', 'scope' => 'domain', 'type' => 'url', 'label' => 'Základní URL domény', 'default' => ''],
     ];

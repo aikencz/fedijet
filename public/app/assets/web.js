@@ -429,6 +429,10 @@ function renderProfile(profile) {
 }
 
 async function boot() {
+  if (new URLSearchParams(location.search).get('reset') === 'invalid') {
+    history.replaceState(null, '', location.pathname);
+    announce('Odkaz pro přihlášení není platný nebo již vypršel.', 'error');
+  }
   try {
     const profile = await api('/web/session');
     renderProfile(profile);
@@ -468,6 +472,38 @@ $('login-form').addEventListener('submit', async (event) => {
   } catch (err) {
     announce(err.message, 'error');
     $('login-password').focus();
+  } finally {
+    button.disabled = false;
+  }
+});
+
+function showResetForm(show) {
+  $('login-form').classList.toggle('hidden', show);
+  $('reset-form').classList.toggle('hidden', !show);
+  (show ? $('reset-email') : $('login-username')).focus();
+}
+
+$('login-forgot').addEventListener('click', () => showResetForm(true));
+$('reset-back').addEventListener('click', () => showResetForm(false));
+
+$('reset-form').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const email = $('reset-email').value.trim();
+  if (!email) {
+    announce('Zadejte e-mailovou adresu.', 'error');
+    return;
+  }
+  const button = $('reset-submit');
+  button.disabled = true;
+  try {
+    await api('/web/password/forgot', {
+      method: 'POST',
+      body: JSON.stringify({ email }),
+    });
+    announce('Pokud je adresa u účtu nastavená, poslali jsme na ni odkaz pro přihlášení.');
+    showResetForm(false);
+  } catch (err) {
+    announce(err.message, 'error');
   } finally {
     button.disabled = false;
   }
