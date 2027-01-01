@@ -5,19 +5,17 @@
 
 const $ = (id) => document.getElementById(id);
 
-/* Two-level navigation: primary tabs switch views (user / admin),
-   each view holds its own secondary tablist. */
+/* Two-level navigation: primary tabs in the top bar switch main views
+   (home timeline / settings); settings holds its own secondary tablist. */
 const primary = [
-  { id: 'user', tab: $('ptab-user'), view: $('view-user') },
-  { id: 'admin', tab: $('ptab-admin'), view: $('view-admin') },
+  { id: 'home', tab: $('ptab-home'), view: $('view-timeline') },
+  { id: 'settings', tab: $('ptab-settings'), view: $('view-settings') },
 ];
 
 const tabGroups = {
-  user: [
+  settings: [
     { id: 'profile', tab: $('tab-profile'), panel: $('panel-profile') },
     { id: 'password', tab: $('tab-password'), panel: $('panel-password') },
-  ],
-  admin: [
     { id: 'config', tab: $('tab-config'), panel: $('panel-config') },
     { id: 'domains', tab: $('tab-domains'), panel: $('panel-domains') },
     { id: 'users', tab: $('tab-users'), panel: $('panel-users') },
@@ -78,11 +76,12 @@ for (const [group, tabs] of Object.entries(tabGroups)) {
 function show(viewName) {
   const isLogin = viewName === 'login';
   $('view-login').classList.toggle('hidden', !isLogin);
-  $('view-user').classList.toggle('hidden', isLogin);
-  $('view-admin').classList.toggle('hidden', isLogin);
+  $('view-timeline').classList.toggle('hidden', isLogin || viewName !== 'home');
+  $('view-thread').classList.toggle('hidden', isLogin || viewName !== 'thread');
+  $('view-settings').classList.toggle('hidden', isLogin || viewName !== 'settings');
   $('primary-tabs').hidden = isLogin;
   $('logout-btn').classList.toggle('hidden', isLogin);
-  if (!isLogin) {
+  if (!isLogin && (viewName === 'home' || viewName === 'settings')) {
     showPrimary(viewName);
   }
   const firstInput = isLogin
@@ -122,13 +121,13 @@ async function api(path, options = {}) {
 }
 
 async function renderAdmin(profile) {
-  const tab = $('ptab-admin');
-  if (profile.role === 'user') {
-    tab.hidden = true;
+  const isAdmin = profile.role !== 'user';
+  for (const id of ['tab-config', 'tab-domains', 'tab-users']) {
+    $(id).hidden = !isAdmin;
+  }
+  if (!isAdmin) {
     return;
   }
-  tab.hidden = false;
-  showTab('admin', 'config');
   renderDomains();
   renderUsers();
   let data;
@@ -402,6 +401,206 @@ async function renderUsers(domainId) {
   }
 }
 
+/* ---------- Home timeline and conversations ---------- */
+
+const timelineList = $('timeline-list');
+const timelineHint = $('timeline-hint');
+const timelineSentinel = $('timeline-sentinel');
+let timelineLoading = false;
+let timelineExhausted = false;
+
+function el(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+
+  return node;
+}
+
+function formatTime(iso) {
+  const date = new Date(iso);
+
+  return Number.isNaN(date.getTime()) ? '' : date.toLocaleString('cs-CZ', { dateStyle: 'medium', timeStyle: 'short' });
+}
+
+/* Server content is HTML (own renderer or federated ActivityPub payloads);
+   strip scripts, event handlers and javascript: URLs before inserting. */
+function safeContent(html) {
+  const doc = new DOMParser().parseFromString(html || '', 'text/html');
+  for (const node of [...doc.body.querySelectorAll('script, style, iframe, object, embed, link, meta')]) {
+    node.remove();
+  }
+  for (const node of [...doc.body.querySelectorAll('*')]) {
+    for (const attr of [...node.attributes]) {
+      const value = (attr.value || '').trim().toLowerCase();
+      if (/^on/i.test(attr.name) || (attr.name === 'href' && value.startsWith('javascript:'))) {
+        node.removeAttribute(attr.name);
+      }
+    }
+  }
+
+  return doc.body;
+}
+
+function nameOf(account) {
+  if (!account) return '';
+
+  return account.display_name || account.username;
+}
+
+function renderStatusNode(status, { inThread = false } = {}) {
+  const shown = status.reblog || status;
+  const article = el('article', 'post');
+  article.dataset.statusId = status.id;
+  if (status.reblog) {
+    article.append(el('p', 'post-boost', `${nameOf(status.account)} boostoval(a)`));
+  }
+  const head = el('div', 'post-head');
+  const avatar = el('img', 'post-avatar');
+  avatar.src = (shown.account && shown.account.avatar) || '/media/default_avatar.png';
+  avatar.alt = 'Avatar';
+  avatar.loading = 'lazy';
+  const meta = el('div', 'post-meta');
+  meta.append(el('strong', 'post-author', nameOf(shown.account)));
+  meta.append(el('span', 'post-acct', shown.account ? `@${shown.account.acct || shown.account.username}` : ''));
+  const time = el('time', 'post-time', formatTime(shown.created_at));
+  time.dateTime = shown.created_at;
+  meta.append(time);
+  head.append(avatar, meta);
+  article.append(head);
+  const content = el('div', 'post-content');
+  content.append(safeContent(shown.content));
+  article.append(content);
+
+  const actions = el('div', 'post-actions');
+  const favBtn = el('button', 'btn btn-ghost post-action');
+  favBtn.type = 'button';
+  favBtn.textContent = `${shown.favourited ? '★' : '☆'} Oblíbit${shown.favourites_count ? ` (${shown.favourites_count})` : ''}`;
+  favBtn.classList.toggle('post-action-active', !!shown.favourited);
+  favBtn.addEventListener('click', async (event) => {
+    event.stopPropagation();
+    try {
+      const updated = await api(`/web/statuses/${status.id}/${shown.favourited ? 'unfavourite' : 'favourite'}`, { method: 'POST' });
+      applyStatusUpdate(article, status, updated, 'favourite');
+    } catch (err) {
+      announce(err.message, 'error');
+    }
+  });
+  actions.append(favBtn);
+
+  const boostBtn = el('button', 'btn btn-ghost post-action');
+  boostBtn.type = 'button';
+  boostBtn.textContent = `${shown.reblogged ? '⇈' : '↻'} Boostovat${shown.reblogs_count ? ` (${shown.reblogs_count})` : ''}`;
+  boostBtn.classList.toggle('post-action-active', !!shown.reblogged);
+  boostBtn.addEventListener('click', async (event) => {
+    event.stopPropagation();
+    try {
+      const updated = await api(`/web/statuses/${status.id}/${shown.reblogged ? 'unreblog' : 'reblog'}`, { method: 'POST' });
+      applyStatusUpdate(article, status, updated, 'reblog');
+    } catch (err) {
+      announce(err.message, 'error');
+    }
+  });
+  actions.append(boostBtn);
+
+  if (!inThread && (shown.replies_count || 0) > 0) {
+    const convBtn = el('button', 'btn btn-ghost post-action');
+    convBtn.type = 'button';
+    convBtn.textContent = `💬 Konverzace (${shown.replies_count})`;
+    convBtn.addEventListener('click', (event) => {
+      event.stopPropagation();
+      openThread(shown.id);
+    });
+    actions.append(convBtn);
+  }
+  article.append(actions);
+
+  if (!inThread) {
+    article.addEventListener('click', () => openThread(shown.id));
+    article.classList.add('post-clickable');
+  }
+
+  return article;
+}
+
+/* Merge the server's post-action response into the node's status and re-render. */
+function applyStatusUpdate(article, status, updated, kind) {
+  if (status.reblog) {
+    const target = updated.reblog || updated;
+    status.reblog = { ...status.reblog };
+    if (kind === 'favourite') {
+      status.reblog.favourited = updated.favourited;
+      status.reblog.favourites_count = updated.favourites_count;
+    } else {
+      status.reblog.reblogged = target.reblogged;
+      status.reblog.reblogs_count = Math.max(0, (target.reblogs_count ?? status.reblog.reblogs_count));
+      status.reblogged = !!target.reblogged;
+    }
+  } else if (kind === 'favourite') {
+    status.favourited = updated.favourited;
+    status.favourites_count = updated.favourites_count;
+  } else {
+    const target = updated.reblog || updated;
+    status.reblogged = !!updated.reblogged;
+    status.reblogs_count = Math.max(0, target.reblogs_count ?? status.reblogs_count);
+  }
+  article.replaceWith(renderStatusNode(status, { inThread: article.closest('#thread-list') !== null }));
+}
+
+async function loadTimeline() {
+  if (timelineLoading || timelineExhausted) return;
+  timelineLoading = true;
+  const last = timelineList.lastElementChild;
+  const maxId = last ? last.dataset.statusId : null;
+  try {
+    const data = await api(`/web/timeline${maxId ? `?max_id=${maxId}` : ''}`);
+    const statuses = data.statuses || [];
+    for (const status of statuses) {
+      timelineList.append(renderStatusNode(status));
+    }
+    if (statuses.length === 0) {
+      timelineExhausted = true;
+      timelineHint.textContent = maxId ? 'Starší příspěvky už nejsou.' : 'Žádné příspěvky — sledujte ostatní účty, aby se tu něco objevilo.';
+      timelineHint.hidden = false;
+    }
+  } catch (err) {
+    announce(err.message, 'error');
+  } finally {
+    timelineLoading = false;
+  }
+}
+
+function resetTimeline() {
+  timelineList.replaceChildren();
+  timelineHint.hidden = true;
+  timelineExhausted = false;
+  timelineLoading = false;
+  loadTimeline();
+}
+
+new IntersectionObserver((entries) => {
+  if (entries.some((entry) => entry.isIntersecting)) loadTimeline();
+}, { rootMargin: '300px' }).observe(timelineSentinel);
+
+async function openThread(id) {
+  try {
+    const data = await api(`/web/thread/${id}`);
+    const list = $('thread-list');
+    list.replaceChildren();
+    for (const status of [...(data.ancestors || []), data.status, ...(data.descendants || [])]) {
+      list.append(renderStatusNode(status, { inThread: true }));
+    }
+    show('thread');
+    window.scrollTo(0, 0);
+  } catch (err) {
+    announce(err.message, 'error');
+  }
+}
+
+$('thread-back').addEventListener('click', () => {
+  show('home');
+});
+
 function renderProfile(profile) {
   // textContent everywhere — no HTML injection from server data.
   $('settings-who').textContent = `@${profile.username}@${profile.domain}`;
@@ -436,8 +635,9 @@ async function boot() {
     const profile = await api('/web/session');
     renderProfile(profile);
     renderAdmin(profile);
-    show('user');
-    showTab('user', 'profile');
+    resetTimeline();
+    show('home');
+    showTab('settings', 'profile');
   } catch (err) {
     if (err.status === 401) {
       $('login-domain').textContent = location.host;
@@ -465,8 +665,9 @@ $('login-form').addEventListener('submit', async (event) => {
     $('login-password').value = '';
     renderProfile(profile);
     renderAdmin(profile);
-    show('user');
-    showTab('user', 'profile');
+    resetTimeline();
+    show('home');
+    showTab('settings', 'profile');
     announce(`Přihlášeno jako @${profile.username}.`);
   } catch (err) {
     announce(err.message, 'error');

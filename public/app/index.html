@@ -16,18 +16,18 @@
   <span class="brand" aria-hidden="true">◆</span>
   <span class="brand-name">Fedijet</span>
   <span class="spacer"></span>
+  <nav id="primary-tabs" class="tabs topbar-tabs" role="tablist" aria-label="Hlavní části" hidden>
+    <button class="tab" id="ptab-home" type="button" role="tab"
+            aria-controls="view-timeline" aria-selected="true">Domov</button>
+    <button class="tab" id="ptab-settings" type="button" role="tab" tabindex="-1"
+            aria-controls="view-settings" aria-selected="false">Nastavení</button>
+  </nav>
+  <span class="spacer"></span>
   <button id="theme-toggle" class="btn btn-ghost" type="button" aria-label="Přepnout barevné téma" title="Přepnout téma">☀/☾</button>
   <button id="logout-btn" class="btn btn-ghost hidden" type="button">Odhlásit se</button>
 </header>
 
 <main id="main" class="container" tabindex="-1">
-
-  <div id="primary-tabs" class="tabs" role="tablist" aria-label="Hlavní části" hidden>
-    <button class="tab" id="ptab-user" type="button" role="tab"
-            aria-controls="view-user" aria-selected="true">Uživatel</button>
-    <button class="tab" id="ptab-admin" type="button" role="tab" tabindex="-1"
-            aria-controls="view-admin" aria-selected="false" hidden>Administrace</button>
-  </div>
 
   <section id="view-login" class="card hidden" aria-labelledby="login-heading">
     <h1 id="login-heading">Přihlášení</h1>
@@ -63,15 +63,32 @@
     </form>
   </section>
 
-  <section id="view-user" class="hidden" aria-labelledby="user-heading">
-    <h1 id="user-heading">Uživatel</h1>
+  <section id="view-timeline" class="hidden" aria-label="Domácí časová osa">
+    <div id="timeline-list" class="timeline"></div>
+    <p id="timeline-hint" class="hint" hidden></p>
+    <div id="timeline-sentinel" aria-hidden="true"></div>
+  </section>
+
+  <section id="view-thread" class="hidden" aria-label="Konverzace">
+    <button id="thread-back" class="btn btn-ghost" type="button">← Zpět na osu</button>
+    <div id="thread-list" class="timeline"></div>
+  </section>
+
+  <section id="view-settings" class="hidden" aria-labelledby="settings-heading">
+    <h1 id="settings-heading">Nastavení</h1>
     <p class="hint">Přihlášen jako <strong id="settings-who"></strong></p>
 
-    <div class="tabs" role="tablist" aria-label="Uživatelské části">
+    <div class="tabs" role="tablist" aria-label="Části nastavení">
       <button class="tab" id="tab-profile" type="button" role="tab"
               aria-controls="panel-profile" aria-selected="true">Profil</button>
       <button class="tab" id="tab-password" type="button" role="tab"
               aria-controls="panel-password" aria-selected="false">Změna hesla</button>
+      <button class="tab" id="tab-config" type="button" role="tab"
+              aria-controls="panel-config" aria-selected="false" hidden>Konfigurace</button>
+      <button class="tab" id="tab-domains" type="button" role="tab" tabindex="-1"
+              aria-controls="panel-domains" aria-selected="false" hidden>Domény</button>
+      <button class="tab" id="tab-users" type="button" role="tab" tabindex="-1"
+              aria-controls="panel-users" aria-selected="false" hidden>Uživatelé</button>
     </div>
 
     <div id="panel-profile" class="tabpanel" role="tabpanel" aria-labelledby="tab-profile">
@@ -160,21 +177,7 @@
         <p class="hint">Změnou hesla se ostatní přihlášení na ostatních zařízeních odhlásí.</p>
       </div>
     </div>
-  </section>
-
-  <section id="view-admin" class="hidden" aria-labelledby="admin-heading">
-    <h1 id="admin-heading">Administrace</h1>
-
-    <div class="tabs" role="tablist" aria-label="Části administrace">
-      <button class="tab" id="tab-config" type="button" role="tab"
-              aria-controls="panel-config" aria-selected="true">Konfigurace</button>
-      <button class="tab" id="tab-domains" type="button" role="tab" tabindex="-1"
-              aria-controls="panel-domains" aria-selected="false">Domény</button>
-      <button class="tab" id="tab-users" type="button" role="tab" tabindex="-1"
-              aria-controls="panel-users" aria-selected="false">Uživatelé</button>
-    </div>
-
-    <div id="panel-config" class="tabpanel" role="tabpanel" aria-labelledby="tab-config">
+    <div id="panel-config" class="tabpanel hidden" role="tabpanel" aria-labelledby="tab-config">
       <div class="card">
         <h2>Konfigurace</h2>
         <p class="hint">Nastavení serveru ukládaná v databázové konfiguraci. Změny platí okamžitě.</p>

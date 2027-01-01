@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Fedijet\Web;
 
 use Fedijet\Api\ApiError;
+use Fedijet\Api\V1;
 use Fedijet\Container;
 use Fedijet\Ctx;
 use Fedijet\Http\Request;
@@ -22,6 +23,12 @@ final class Web
     public static function routes(Router $r, Container $c): void
     {
         $r->post('/web/login', fn (Ctx $x, Request $q): Response => self::login($x, $q), auth: false);
+        $r->get('/web/timeline', fn (Ctx $x, Request $q): Response => self::timeline($x, $q), auth: false);
+        $r->get('/web/thread/{id}', fn (Ctx $x, Request $q, array $p): Response => self::thread($x, $q, (int) $p['id']), auth: false);
+        $r->post('/web/statuses/{id}/favourite', fn (Ctx $x, Request $q, array $p): Response => self::statusAction($x, $q, (int) $p['id'], 'favourite'), auth: false);
+        $r->post('/web/statuses/{id}/unfavourite', fn (Ctx $x, Request $q, array $p): Response => self::statusAction($x, $q, (int) $p['id'], 'unfavourite'), auth: false);
+        $r->post('/web/statuses/{id}/reblog', fn (Ctx $x, Request $q, array $p): Response => self::statusAction($x, $q, (int) $p['id'], 'reblog'), auth: false);
+        $r->post('/web/statuses/{id}/unreblog', fn (Ctx $x, Request $q, array $p): Response => self::statusAction($x, $q, (int) $p['id'], 'unreblog'), auth: false);
         $r->post('/web/password/forgot', fn (Ctx $x, Request $q): Response => self::forgotPassword($x, $q), auth: false);
         $r->get('/password-reset', fn (Ctx $x, Request $q): Response => self::passwordReset($x, $q), auth: false);
         $r->post('/web/logout', fn (Ctx $x, Request $q): Response => self::logout($x, $q), auth: false);
@@ -151,6 +158,70 @@ final class Web
         return Response::json(self::profilePayload($domain, $user, $account ?? []), 200, [
             'Set-Cookie' => self::sessionCookie($q, $session['raw'], 30 * 24 * 3600),
         ]);
+    }
+
+    /** @return array{user: array<string, mixed>, account: array<string, mixed>, domain: array<string, mixed>} */
+    private static function requireSession(Ctx $x, Request $q): array
+    {
+        $current = self::currentUser($x, $q);
+        if ($current === null || $current['account'] === null) {
+            throw new ApiError(401, 'Not signed in.');
+        }
+
+        return $current;
+    }
+
+    /** GET /web/timeline — the signed-in user's home timeline, newest first. */
+    private static function timeline(Ctx $x, Request $q): Response
+    {
+        $current = self::requireSession($x, $q);
+        $statuses = V1::timelineHomeFor(
+            $x,
+            $q->str('max_id') ?: null,
+            null,
+            (int) $q->str('limit', '20'),
+            (int) $current['account']['id']
+        );
+
+        return Response::json(['statuses' => $statuses]);
+    }
+
+    /** GET /web/thread/{id} — one status with its conversation, top-down. */
+    private static function thread(Ctx $x, Request $q, int $id): Response
+    {
+        $current = self::requireSession($x, $q);
+        $accountId = (int) $current['account']['id'];
+        $row = $x->c->statuses()->find($id) ?? throw new ApiError(404, 'Record not found.');
+        // Boost wrappers open the boosted original's conversation.
+        if ($row['reblog_of_id'] !== null) {
+            $id = (int) $row['reblog_of_id'];
+        }
+        $context = V1::contextFor($x, $id, $accountId);
+        $status = $x->c->serializers()->status(
+            $x->c->statuses()->find($id) ?? throw new ApiError(404, 'Record not found.'),
+            $accountId
+        );
+
+        return Response::json([
+            'status' => $status,
+            'ancestors' => $context['ancestors'],
+            'descendants' => $context['descendants'],
+        ]);
+    }
+
+    /** POST /web/statuses/{id}/favourite|unfavourite|reblog|unreblog */
+    private static function statusAction(Ctx $x, Request $q, int $id, string $kind): Response
+    {
+        self::assertSameOrigin($x, $q);
+        $current = self::requireSession($x, $q);
+        $json = match ($kind) {
+            'favourite' => V1::favouriteFor($x, $id, true, $current['user'], $current['account']),
+            'unfavourite' => V1::favouriteFor($x, $id, false, $current['user'], $current['account']),
+            'reblog' => V1::reblogFor($x, $id, true, $current['user'], $current['account']),
+            'unreblog' => V1::reblogFor($x, $id, false, $current['user'], $current['account']),
+        };
+
+        return Response::json($json);
     }
 
     /** POST /web/password/forgot — e-mail a single-use login link. */

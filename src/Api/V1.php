@@ -625,14 +625,19 @@ final class V1
 
     private static function statusContext(Ctx $x, int $id): Response
     {
-        $accountId = $x->requireAccountId();
+        return Response::json(self::contextFor($x, $id, $x->requireAccountId()));
+    }
+
+    /** @return array{ancestors: array<int, array<string, mixed>>, descendants: array<int, array<string, mixed>>} */
+    public static function contextFor(Ctx $x, int $id, int $accountId): array
+    {
         $x->c->statuses()->find($id) ?? throw new ApiError(404, 'Record not found.');
         [$ancestors, $descendants] = $x->c->statuses()->context($id);
 
-        return Response::json([
+        return [
             'ancestors' => array_map(fn (array $r): array => $x->c->serializers()->status($r, $accountId), $ancestors),
             'descendants' => array_map(fn (array $r): array => $x->c->serializers()->status($r, $accountId), $descendants),
-        ]);
+        ];
     }
 
     /**
@@ -653,7 +658,18 @@ final class V1
 
     private static function favourite(Ctx $x, int $id, bool $favourite = true): Response
     {
-        $accountId = $x->requireAccountId();
+        return Response::json(self::favouriteFor($x, $id, $favourite, $x->requireUser(), $x->account));
+    }
+
+    /**
+     * Favourite/unfavourite resolved to the original status; shared by the
+     * token API and the web client. @return array<string, mixed> status JSON
+     * @param array<string, mixed>|null $user
+     * @param array<string, mixed>|null $account
+     */
+    public static function favouriteFor(Ctx $x, int $id, bool $favourite, ?array $user, ?array $account): array
+    {
+        $accountId = (int) ($account['id'] ?? throw new ApiError(401, 'The access token is invalid.'));
         $row = self::resolveOriginal($x, $id);
         $originalId = (int) $row['id'];
         $favourite
@@ -672,10 +688,9 @@ final class V1
                 'favourite:' . $originalId . ':' . $accountId
             );
         }
-        if ($isRemote && $author !== null && (bool) $author['is_remote']) {
-            $user = $x->requireUser();
-            $base = \Fedijet\Fed\Actor::baseUrl($x->c, (int) $x->account['domain_id']);
-            $actorUri = $base . '/users/' . $x->account['username'];
+        if ($isRemote && $author !== null && (bool) $author['is_remote'] && $user !== null && $account !== null) {
+            $base = \Fedijet\Fed\Actor::baseUrl($x->c, (int) $account['domain_id']);
+            $actorUri = $base . '/users/' . $account['username'];
             $like = \Fedijet\Fed\Activity::likeActivity($actorUri, (string) $row['uri'], $actorUri . '#likes/' . $originalId);
             \Fedijet\Fed\Deliver::toActorInbox(
                 $x->c,
@@ -685,12 +700,23 @@ final class V1
             );
         }
 
-        return Response::json($x->c->serializers()->status($row, $accountId));
+        return $x->c->serializers()->status($row, $accountId);
     }
 
     private static function reblog(Ctx $x, int $id, bool $reblog = true): Response
     {
-        $accountId = $x->requireAccountId();
+        return Response::json(self::reblogFor($x, $id, $reblog, $x->requireUser(), $x->account));
+    }
+
+    /**
+     * Boost/unboost resolved to the original status; shared by the token API
+     * and the web client. @return array<string, mixed> status JSON
+     * @param array<string, mixed>|null $user
+     * @param array<string, mixed>|null $account
+     */
+    public static function reblogFor(Ctx $x, int $id, bool $reblog, ?array $user, ?array $account): array
+    {
+        $accountId = (int) ($account['id'] ?? throw new ApiError(401, 'The access token is invalid.'));
         $row = self::resolveOriginal($x, $id);
         $originalId = (int) $row['id'];
         $author = $x->c->accounts()->find((int) $row['account_id']);
@@ -702,7 +728,7 @@ final class V1
             );
             if ($existing === null) {
                 $x->c->statuses()->create(
-                    (int) $x->account['domain_id'],
+                    (int) $account['domain_id'],
                     $accountId,
                     '',
                     $row['visibility'] === 'public' ? 'public' : 'unlisted',
@@ -718,7 +744,7 @@ final class V1
             // Mastodon returns the wrapper status with the original nested
             // inside; clients check the reblogged flag to confirm success.
             $wrapper = $x->c->statuses()->find((int) $existing['id']) ?? throw new ApiError(500, 'Could not reblog.');
-            if ($reblog && !$isRemoteAuthor && (int) $row['account_id'] !== $accountId) {
+            if (!$isRemoteAuthor && (int) $row['account_id'] !== $accountId) {
                 $x->c->notifications()->create(
                     (int) $row['account_id'],
                     'reblog',
@@ -727,10 +753,9 @@ final class V1
                     'reblog:' . $originalId . ':' . $accountId
                 );
             }
-            if ($isRemoteAuthor && $row['uri'] !== null) {
-                $user = $x->requireUser();
-                $base = \Fedijet\Fed\Actor::baseUrl($x->c, (int) $x->account['domain_id']);
-                $actorUri = $base . '/users/' . $x->account['username'];
+            if ($isRemoteAuthor && $row['uri'] !== null && $user !== null) {
+                $base = \Fedijet\Fed\Actor::baseUrl($x->c, (int) $account['domain_id']);
+                $actorUri = $base . '/users/' . $account['username'];
                 $announce = \Fedijet\Fed\Activity::announceActivity(
                     $actorUri,
                     (string) $row['uri'],
@@ -745,17 +770,16 @@ final class V1
                 $json['reblog']['reblogs_count'] = max(1, (int) $json['reblog']['reblogs_count']);
             }
 
-            return Response::json($json);
+            return $json;
         }
 
         $x->c->db()->execute(
             'UPDATE statuses SET deleted_at = now() WHERE account_id = :a AND reblog_of_id = :r AND deleted_at IS NULL',
             ['a' => $accountId, 'r' => $originalId]
         );
-        if ($isRemoteAuthor && $row['uri'] !== null) {
-            $user = $x->requireUser();
-            $base = \Fedijet\Fed\Actor::baseUrl($x->c, (int) $x->account['domain_id']);
-            $actorUri = $base . '/users/' . $x->account['username'];
+        if ($isRemoteAuthor && $row['uri'] !== null && $user !== null) {
+            $base = \Fedijet\Fed\Actor::baseUrl($x->c, (int) $account['domain_id']);
+            $actorUri = $base . '/users/' . $account['username'];
             $announce = \Fedijet\Fed\Activity::announceActivity(
                 $actorUri,
                 (string) $row['uri'],
@@ -766,7 +790,7 @@ final class V1
         $json = $x->c->serializers()->status($row, $accountId);
         $json['reblogged'] = false;
 
-        return Response::json($json);
+        return $json;
     }
 
     private static function favourites(Ctx $x, Request $q): Response
@@ -779,15 +803,21 @@ final class V1
 
     private static function timelineHome(Ctx $x, Request $q): Response
     {
-        $accountId = $x->requireAccountId();
-        $rows = $x->c->statuses()->homeTimeline(
-            $accountId,
+        return Response::json(self::timelineHomeFor(
+            $x,
             $q->str('max_id') ?: null,
             $q->str('since_id') ?: null,
-            (int) $q->str('limit', '20')
-        );
+            (int) $q->str('limit', '20'),
+            $x->requireAccountId()
+        ));
+    }
 
-        return Response::json(array_map(fn (array $r): array => $x->c->serializers()->status($r, $accountId), $rows));
+    /** @return array<int, array<string, mixed>> serialized home timeline statuses */
+    public static function timelineHomeFor(Ctx $x, ?string $maxId, ?string $sinceId, int $limit, int $accountId): array
+    {
+        $rows = $x->c->statuses()->homeTimeline($accountId, $maxId, $sinceId, $limit);
+
+        return array_map(fn (array $r): array => $x->c->serializers()->status($r, $accountId), $rows);
     }
 
     /** @return array<int, int> mentioned account ids found in the text */
