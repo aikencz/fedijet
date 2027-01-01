@@ -611,19 +611,37 @@ final class V1
         if ((int) $row['account_id'] !== $accountId) {
             throw new ApiError(403, 'You can only delete your own statuses.');
         }
-        $user = $x->requireUser();
-        $base = \Fedijet\Fed\Actor::baseUrl($x->c, (int) $x->account['domain_id']);
+
+        return self::deleteStatusFor($x, $id, $x->requireUser());
+    }
+
+    /**
+     * Soft-delete a status (and every boost of it) and federate the AP Delete
+     * to the author's followers; shared by the token API and the web client.
+     * @param array<string, mixed> $signingUser the author's user row (the
+     *      server signs admin deletions with the local author's key)
+     */
+    public static function deleteStatusFor(Ctx $x, int $id, array $signingUser): Response
+    {
+        $row = $x->c->statuses()->find($id) ?? throw new ApiError(404, 'Record not found.');
+        // Boost wrappers resolve to the boosted original.
+        if ($row['reblog_of_id'] !== null) {
+            $row = $x->c->statuses()->find((int) $row['reblog_of_id']) ?? throw new ApiError(404, 'Record not found.');
+            $id = (int) $row['id'];
+        }
+        $author = $x->c->accounts()->find((int) $row['account_id']) ?? throw new ApiError(404, 'Record not found.');
+        $base = \Fedijet\Fed\Actor::baseUrl($x->c, (int) $author['domain_id']);
         $statusUri = $row['uri'] !== null && $row['uri'] !== ''
             ? (string) $row['uri']
-            : $base . '/users/' . $row['username'] . '/statuses/' . $id;
+            : $base . '/users/' . $author['username'] . '/statuses/' . $id;
         $x->c->statuses()->softDelete($id);
         // Deleting a status also removes all boosts of it.
         $x->c->statuses()->softDeleteWhere('reblog_of_id = :i', ['i' => $id]);
         \Fedijet\Fed\Deliver::toFollowers(
             $x->c,
-            \Fedijet\Fed\Activity::deleteActivity($base . '/users/' . $row['username'], $statusUri),
-            $user,
-            $accountId
+            \Fedijet\Fed\Activity::deleteActivity($base . '/users/' . $author['username'], $statusUri),
+            $signingUser,
+            (int) $author['id']
         );
 
         return Response::json(['text' => 'Status deleted.']);

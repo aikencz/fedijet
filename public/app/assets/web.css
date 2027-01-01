@@ -485,3 +485,4 @@ select {
 }
 .post-content pre code { background: transparent; padding: 0; }
 .post-content ul, .post-content ol { margin: .5rem 0; padding-left: 1.5rem; }
+.tag-menu-item-danger { color: var(--danger); }

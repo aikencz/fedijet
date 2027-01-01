@@ -31,6 +31,7 @@ final class Web
         $r->post('/web/statuses/{id}/unfavourite', fn (Ctx $x, Request $q, array $p): Response => self::statusAction($x, $q, (int) $p['id'], 'unfavourite'), auth: false);
         $r->post('/web/statuses/{id}/reblog', fn (Ctx $x, Request $q, array $p): Response => self::statusAction($x, $q, (int) $p['id'], 'reblog'), auth: false);
         $r->post('/web/statuses/{id}/unreblog', fn (Ctx $x, Request $q, array $p): Response => self::statusAction($x, $q, (int) $p['id'], 'unreblog'), auth: false);
+        $r->delete('/web/statuses/{id}', fn (Ctx $x, Request $q, array $p): Response => self::deleteStatus($x, $q, (int) $p['id']), auth: false);
         $r->post('/web/password/forgot', fn (Ctx $x, Request $q): Response => self::forgotPassword($x, $q), auth: false);
         $r->get('/password-reset', fn (Ctx $x, Request $q): Response => self::passwordReset($x, $q), auth: false);
         $r->post('/web/logout', fn (Ctx $x, Request $q): Response => self::logout($x, $q), auth: false);
@@ -120,6 +121,7 @@ final class Web
             'username' => (string) $user['username'],
             'domain' => (string) $domain['host'],
             'role' => (string) $user['role'],
+            'account_id' => (int) ($account['id'] ?? 0),
             'email' => (string) ($user['email'] ?? ''),
             'display_name' => (string) ($account['display_name'] ?? ''),
             'note' => (string) ($account['note'] ?? ''),
@@ -284,6 +286,49 @@ final class Web
         };
 
         return Response::json($json);
+    }
+
+    /**
+     * DELETE /web/statuses/{id} — own posts for everyone; local posts for
+     * superadmins and for domain admins on their own domain. Boost wrappers
+     * resolve to the boosted original.
+     */
+    private static function deleteStatus(Ctx $x, Request $q, int $id): Response
+    {
+        self::assertSameOrigin($x, $q);
+        $current = self::requireSession($x, $q);
+        $row = $x->c->statuses()->find($id) ?? throw new ApiError(404, 'Record not found.');
+        if ($row['reblog_of_id'] !== null) {
+            $id = (int) $row['reblog_of_id'];
+            $row = $x->c->statuses()->find($id) ?? throw new ApiError(404, 'Record not found.');
+        }
+        $author = $x->c->accounts()->find((int) $row['account_id']) ?? throw new ApiError(404, 'Record not found.');
+        $viewerAccount = $current['account'];
+        $role = (string) $current['user']['role'];
+        $own = (int) $author['id'] === (int) $viewerAccount['id'];
+        $authorLocal = !(bool) $author['is_remote'];
+        $mayModerate = $authorLocal
+            && ($role === 'superadmin'
+                || ($role === 'domain_admin' && (int) $author['domain_id'] === (int) $current['user']['domain_id']));
+        if (!$own && !$mayModerate) {
+            throw new ApiError(403, 'Tento příspěvek nemůžete smazat.');
+        }
+        if ($own) {
+            $signingUser = $current['user'];
+        } else {
+            // The server signs admin deletions with the local author's key.
+            $signingUser = $x->c->users()->findById((int) $author['user_id']);
+            if ($signingUser === null) {
+                throw new ApiError(500, 'Local author not found.');
+            }
+        }
+        \Fedijet\Log\Log::info('web: status deleted', [
+            'id' => $id,
+            'by' => (string) $current['user']['username'],
+            'own' => $own,
+        ]);
+
+        return V1::deleteStatusFor($x, $id, $signingUser);
     }
 
     /** POST /web/password/forgot — e-mail a single-use login link. */

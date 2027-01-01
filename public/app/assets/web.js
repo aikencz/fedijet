@@ -485,42 +485,89 @@ function nameOf(account) {
   return account.display_name || account.username;
 }
 
+/* The signed-in viewer: account id and role drive the post menu items. */
+let viewer = null;
+
+/* May the viewer delete this status? Own post always; a local post for
+   superadmins and for domain admins on their own domain. */
+function canDeleteStatus(status) {
+  if (!viewer) return false;
+  const account = (status.reblog || status).account;
+  if (!account) return false;
+  if (String(account.id) === String(viewer.accountId)) return true;
+  if (account.is_remote) return false;
+  if (viewer.role === 'superadmin') return true;
+  if (viewer.role === 'domain_admin') {
+    // Local authors from another domain carry "@host" in acct.
+    return !String(account.acct || account.username).includes('@');
+  }
+
+  return false;
+}
+
+function openPostMenu(anchorBtn, article, status, { inThread }) {
+  const shown = status.reblog || status;
+  const items = [];
+  items.push({
+    label: `${shown.favourited ? '★ Zrušit oblíbení' : '☆ Oblíbit'}${shown.favourites_count ? ` (${shown.favourites_count})` : ''}`,
+    run: async () => {
+      const updated = await api(`/web/statuses/${status.id}/${shown.favourited ? 'unfavourite' : 'favourite'}`, { method: 'POST' });
+      applyStatusUpdate(article, status, updated, 'favourite');
+    },
+  });
+  items.push({
+    label: `${shown.reblogged ? '⇈ Zrušit boost' : '↻ Boostovat'}${shown.reblogs_count ? ` (${shown.reblogs_count})` : ''}`,
+    run: async () => {
+      const updated = await api(`/web/statuses/${status.id}/${shown.reblogged ? 'unreblog' : 'reblog'}`, { method: 'POST' });
+      applyStatusUpdate(article, status, updated, 'reblog');
+    },
+  });
+  items.push({
+    label: `💬 Otevřít konverzaci${shown.replies_count ? ` (${shown.replies_count})` : ''}`,
+    run: () => openThread(shown.id),
+  });
+  if (canDeleteStatus(status)) {
+    items.push({
+      label: '🗑 Smazat',
+      danger: true,
+      run: async () => {
+        await api(`/web/statuses/${status.id}`, { method: 'DELETE' });
+        article.remove();
+        announce('Příspěvek smazán.');
+      },
+    });
+  }
+  openActionMenu(anchorBtn, items);
+}
+
 /* Hashtag links inside post content: local posts open the in-app tag page
    directly; remote posts open a small menu (local page vs their instance). */
 function closeTagMenu() {
   document.getElementById('tag-menu')?.remove();
 }
 
-function openTagMenu(link, tag, remoteHost) {
+/* A small popover menu anchored to the given element; the shared machinery
+   behind the hashtag menu and the post action menu. */
+function openActionMenu(anchor, items) {
   closeTagMenu();
   const menu = el('div', 'tag-menu');
   menu.id = 'tag-menu';
   menu.setAttribute('role', 'menu');
-  const localItem = el('button', 'tag-menu-item');
-  localItem.type = 'button';
-  localItem.setAttribute('role', 'menuitem');
-  localItem.textContent = 'Místní stránka hashtagu';
-  localItem.addEventListener('click', (event) => {
-    event.stopPropagation();
-    closeTagMenu();
-    openTag(tag, { push: true });
-  });
-  menu.append(localItem);
-  if (remoteHost) {
-    const remoteItem = el('button', 'tag-menu-item');
-    remoteItem.type = 'button';
-    remoteItem.setAttribute('role', 'menuitem');
-    remoteItem.textContent = 'Vzdálená stránka hashtagu';
-    remoteItem.addEventListener('click', (event) => {
+  for (const item of items) {
+    const btn = el('button', item.danger ? 'tag-menu-item tag-menu-item-danger' : 'tag-menu-item');
+    btn.type = 'button';
+    btn.setAttribute('role', 'menuitem');
+    btn.textContent = item.label;
+    btn.addEventListener('click', (event) => {
       event.stopPropagation();
       closeTagMenu();
-      window.open(`https://${remoteHost}/tags/${encodeURIComponent(tag)}`, '_blank', 'noopener');
+      item.run();
     });
-    menu.append(remoteItem);
+    menu.append(btn);
   }
-  const rect = link.getBoundingClientRect();
+  const rect = anchor.getBoundingClientRect();
   document.body.append(menu);
-  // Keep the menu inside the viewport; flip above the link when needed.
+  // Keep the menu inside the viewport; flip above the anchor when needed.
   const left = Math.max(8, Math.min(rect.left, window.innerWidth - menu.offsetWidth - 8));
   const top = rect.bottom + 4 + menu.offsetHeight > window.innerHeight
     ? Math.max(8, rect.top - menu.offsetHeight - 4)
@@ -528,6 +575,19 @@ function openTagMenu(link, tag, remoteHost) {
   menu.style.left = `${left}px`;
   menu.style.top = `${top}px`;
   setTimeout(() => document.addEventListener('click', closeTagMenu, { once: true }), 0);
+}
+
+function openTagMenu(link, tag, remoteHost) {
+  const items = [
+    { label: 'Místní stránka hashtagu', run: () => openTag(tag, { push: true }) },
+  ];
+  if (remoteHost) {
+    items.push({
+      label: 'Vzdálená stránka hashtagu',
+      run: () => window.open(`https://${remoteHost}/tags/${encodeURIComponent(tag)}`, '_blank', 'noopener'),
+    });
+  }
+  openActionMenu(link, items);
 }
 
 function linkifyHashtags(container, isRemote, remoteHost) {
@@ -697,48 +757,20 @@ function renderStatusNode(status, { inThread = false } = {}) {
     article.append(wrap);
   }
 
-  const actions = el('div', 'post-actions');
-  const favBtn = el('button', 'btn btn-ghost post-action');
-  favBtn.type = 'button';
-  favBtn.textContent = `${shown.favourited ? '★' : '☆'} Oblíbit${shown.favourites_count ? ` (${shown.favourites_count})` : ''}`;
-  favBtn.classList.toggle('post-action-active', !!shown.favourited);
-  favBtn.addEventListener('click', async (event) => {
-    event.stopPropagation();
-    try {
-      const updated = await api(`/web/statuses/${status.id}/${shown.favourited ? 'unfavourite' : 'favourite'}`, { method: 'POST' });
-      applyStatusUpdate(article, status, updated, 'favourite');
-    } catch (err) {
-      announce(err.message, 'error');
-    }
-  });
-  actions.append(favBtn);
-
-  const boostBtn = el('button', 'btn btn-ghost post-action');
-  boostBtn.type = 'button';
-  boostBtn.textContent = `${shown.reblogged ? '⇈' : '↻'} Boostovat${shown.reblogs_count ? ` (${shown.reblogs_count})` : ''}`;
-  boostBtn.classList.toggle('post-action-active', !!shown.reblogged);
-  boostBtn.addEventListener('click', async (event) => {
-    event.stopPropagation();
-    try {
-      const updated = await api(`/web/statuses/${status.id}/${shown.reblogged ? 'unreblog' : 'reblog'}`, { method: 'POST' });
-      applyStatusUpdate(article, status, updated, 'reblog');
-    } catch (err) {
-      announce(err.message, 'error');
-    }
-  });
-  actions.append(boostBtn);
-
-  if (!inThread && (shown.replies_count || 0) > 0) {
-    const convBtn = el('button', 'btn btn-ghost post-action');
-    convBtn.type = 'button';
-    convBtn.textContent = `💬 Konverzace (${shown.replies_count})`;
-    convBtn.addEventListener('click', (event) => {
+  if (viewer !== null) {
+    const actions = el('div', 'post-actions');
+    const menuBtn = el('button', 'btn btn-ghost post-action post-menu-btn');
+    menuBtn.type = 'button';
+    menuBtn.textContent = '⋯ Akce';
+    menuBtn.setAttribute('aria-label', 'Akce s příspěvkem');
+    menuBtn.setAttribute('aria-haspopup', 'menu');
+    menuBtn.addEventListener('click', (event) => {
       event.stopPropagation();
-      openThread(shown.id);
+      openPostMenu(menuBtn, article, status, { inThread });
     });
-    actions.append(convBtn);
+    actions.append(menuBtn);
+    article.append(actions);
   }
-  article.append(actions);
 
   if (!inThread) {
     article.addEventListener('click', () => openThread(shown.id));
@@ -1079,6 +1111,7 @@ async function boot() {
   try {
     const profile = await api('/web/session');
     signedIn = true;
+    viewer = { accountId: profile.account_id, role: profile.role };
     renderProfile(profile);
     renderAdmin(profile);
     resetTimeline();
@@ -1092,6 +1125,7 @@ async function boot() {
     }
   } catch (err) {
     signedIn = false;
+    viewer = null;
     if (err.status !== 401) {
       announce(err.message, 'error');
     }
@@ -1120,6 +1154,7 @@ $('login-form').addEventListener('submit', async (event) => {
     });
     $('login-password').value = '';
     signedIn = true;
+    viewer = { accountId: profile.account_id, role: profile.role };
     $('login-nav-btn').classList.add('hidden');
     renderProfile(profile);
     renderAdmin(profile);
@@ -1339,6 +1374,7 @@ $('logout-btn').addEventListener('click', async () => {
     await api('/web/logout', { method: 'POST' });
   } catch (err) { /* even on failure, drop to the login view */ }
   signedIn = false;
+  viewer = null;
   if (location.pathname !== '/') history.pushState({}, '', '/');
   show('login');
   announce('Odhlášeno.');
