@@ -485,6 +485,89 @@ function nameOf(account) {
   return account.display_name || account.username;
 }
 
+/* Hashtag links inside post content: local posts open the in-app tag page
+   directly; remote posts open a small menu (local page vs their instance). */
+function closeTagMenu() {
+  document.getElementById('tag-menu')?.remove();
+}
+
+function openTagMenu(link, tag, remoteHost) {
+  closeTagMenu();
+  const menu = el('div', 'tag-menu');
+  menu.id = 'tag-menu';
+  menu.setAttribute('role', 'menu');
+  const localItem = el('button', 'tag-menu-item');
+  localItem.type = 'button';
+  localItem.setAttribute('role', 'menuitem');
+  localItem.textContent = 'Místní stránka hashtagu';
+  localItem.addEventListener('click', (event) => {
+    event.stopPropagation();
+    closeTagMenu();
+    openTag(tag, { push: true });
+  });
+  menu.append(localItem);
+  if (remoteHost) {
+    const remoteItem = el('button', 'tag-menu-item');
+    remoteItem.type = 'button';
+    remoteItem.setAttribute('role', 'menuitem');
+    remoteItem.textContent = 'Vzdálená stránka hashtagu';
+    remoteItem.addEventListener('click', (event) => {
+      event.stopPropagation();
+      closeTagMenu();
+      window.open(`https://${remoteHost}/tags/${encodeURIComponent(tag)}`, '_blank', 'noopener');
+    });
+    menu.append(remoteItem);
+  }
+  const rect = link.getBoundingClientRect();
+  menu.style.left = `${rect.left}px`;
+  menu.style.top = `${rect.bottom + 4}px`;
+  document.body.append(menu);
+  setTimeout(() => document.addEventListener('click', closeTagMenu, { once: true }), 0);
+}
+
+function linkifyHashtags(container, isRemote, remoteHost) {
+  const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
+  const textNodes = [];
+  while (walker.nextNode()) {
+    if (!walker.currentNode.parentElement?.closest('a')) {
+      textNodes.push(walker.currentNode);
+    }
+  }
+  const pattern = /(^|[\s.,;:!?()\[\]"'<>])#([A-Za-z0-9_][A-Za-z0-9_\-]*)/g;
+  for (const node of textNodes) {
+    const text = node.nodeValue;
+    if (!text.includes('#')) continue;
+    const fragment = document.createDocumentFragment();
+    let last = 0;
+    let match;
+    let found = false;
+    while ((match = pattern.exec(text)) !== null) {
+      const start = match.index + match[1].length;
+      const tag = match[2];
+      fragment.append(text.slice(last, start));
+      const link = el('a', 'tag-link');
+      link.textContent = `#${tag}`;
+      link.href = `/tags/${encodeURIComponent(tag)}`;
+      link.addEventListener('click', (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        if (isRemote) {
+          openTagMenu(link, tag, remoteHost);
+        } else {
+          openTag(tag, { push: true });
+        }
+      });
+      fragment.append(link);
+      last = start + match[0].length - match[1].length;
+      found = true;
+    }
+    if (found) {
+      fragment.append(text.slice(last));
+      node.replaceWith(fragment);
+    }
+  }
+}
+
 function renderStatusNode(status, { inThread = false } = {}) {
   const shown = status.reblog || status;
   const article = el('article', 'post');
@@ -553,6 +636,14 @@ function renderStatusNode(status, { inThread = false } = {}) {
   const content = el('div', 'post-content');
   content.append(safeContent(shown.content));
   article.append(content);
+  const remoteHost = account && account.is_remote && account.url
+    ? new URL(account.url).host
+    : null;
+  if (account && account.is_remote) {
+    linkifyHashtags(content, true, remoteHost);
+  } else {
+    linkifyHashtags(content, false, null);
+  }
 
   const media = shown.media_attachments || [];
   if (media.length > 0) {

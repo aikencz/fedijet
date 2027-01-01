@@ -434,3 +434,32 @@ select {
 /* ---------- Hashtag page ---------- */
 #tag-back { margin-bottom: 1rem; }
 #tag-list { margin-top: 1rem; }
+
+/* ---------- Hashtag links and the tag menu ---------- */
+.tag-link {
+  color: var(--accent);
+  text-decoration: none;
+}
+.tag-link:hover { text-decoration: underline; }
+.tag-menu {
+  position: fixed;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  min-width: 220px;
+  background: var(--bg-raised);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, .25);
+  overflow: hidden;
+}
+.tag-menu-item {
+  font: inherit;
+  text-align: left;
+  background: transparent;
+  border: none;
+  padding: .6rem .9rem;
+  cursor: pointer;
+  color: var(--text);
+}
+.tag-menu-item:hover { background: var(--bg); }
