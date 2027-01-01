@@ -641,6 +641,25 @@ function renderStatusNode(status, { inThread = false } = {}) {
     : null;
   if (account && account.is_remote) {
     linkifyHashtags(content, true, remoteHost);
+    // Federated content arrives as HTML whose hashtags are already links to
+    // the remote instance; intercept them and offer the tag menu instead of
+    // navigating away.
+    content.addEventListener('click', (event) => {
+      const link = event.target.closest('a[href]');
+      if (!link || link.classList.contains('tag-link')) return;
+      const href = link.getAttribute('href') || '';
+      let tag = null;
+      const match = href.match(/\/tags\/([A-Za-z0-9_\-]+)/);
+      if (match) {
+        tag = match[1];
+      } else if (link.getAttribute('rel') === 'tag' || link.classList.contains('hashtag')) {
+        tag = (link.textContent || '').replace(/^#/, '').trim();
+      }
+      if (!tag || !/^[A-Za-z0-9_\-]+$/.test(tag)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      openTagMenu(link, tag, remoteHost);
+    });
   } else {
     linkifyHashtags(content, false, null);
   }
