@@ -115,6 +115,7 @@ function show(viewName) {
   $('view-login').classList.toggle('hidden', !isLogin);
   $('view-timeline').classList.toggle('hidden', isLogin || viewName !== 'home');
   $('view-thread').classList.toggle('hidden', isLogin || viewName !== 'thread');
+  $('view-profile').classList.toggle('hidden', isLogin || viewName !== 'profile');
   $('view-settings').classList.toggle('hidden', isLogin || viewName !== 'settings');
   $('primary-tabs').hidden = isLogin;
   $('logout-btn').classList.toggle('hidden', isLogin);
@@ -519,9 +520,30 @@ function renderStatusNode(status, { inThread = false } = {}) {
     avatarLink.addEventListener('click', (event) => event.stopPropagation());
     head.append(avatarLink, meta);
   } else {
-    meta.append(el('strong', 'post-author', nameOf(account)));
-    meta.append(el('span', 'post-acct', account ? `@${account.acct || account.username}` : ''));
-    head.append(avatar, meta);
+    // Local accounts open the in-app profile page.
+    const openLocal = (ev) => {
+      ev.stopPropagation();
+      openProfile(account.username, { push: true });
+    };
+    if (account) {
+      const profileLink = el('button', 'post-profile post-profile-local');
+      profileLink.type = 'button';
+      profileLink.append(
+        el('strong', 'post-author', nameOf(account)),
+        el('span', 'post-acct', `@${account.acct || account.username}`)
+      );
+      profileLink.addEventListener('click', openLocal);
+      meta.append(profileLink);
+      const avatarBtn = el('button', 'post-avatar-link post-profile-local');
+      avatarBtn.type = 'button';
+      avatarBtn.append(avatar);
+      avatarBtn.addEventListener('click', openLocal);
+      head.append(avatarBtn, meta);
+    } else {
+      meta.append(el('strong', 'post-author', nameOf(account)));
+      meta.append(el('span', 'post-acct', ''));
+      head.append(avatar, meta);
+    }
   }
   const time = el('time', 'post-time', formatTime(shown.created_at));
   time.dateTime = shown.created_at;
@@ -705,6 +727,110 @@ $('thread-back').addEventListener('click', () => {
   show('home');
 });
 
+/* ---------- Local profile page (card and /@username URL) ---------- */
+
+let signedIn = false;
+let profileState = { username: null, loading: false, exhausted: false };
+
+function parseProfilePath() {
+  const match = location.pathname.match(/^\/@([A-Za-z0-9_.\-]+)/);
+
+  return match ? decodeURIComponent(match[1]) : null;
+}
+
+async function openProfile(username, { push = false } = {}) {
+  try {
+    const data = await api(`/web/profile/${encodeURIComponent(username)}`);
+    profileState = { username, loading: false, exhausted: false };
+    renderProfileView(data);
+    show('profile');
+    if (push) {
+      history.pushState({ fedijetProfile: username }, '', `/@${username}`);
+    }
+    window.scrollTo(0, 0);
+  } catch (err) {
+    announce(err.message, 'error');
+  }
+}
+
+function renderProfileView(data) {
+  const a = data.account || {};
+  $('profile-header').src = a.header || '/media/default_header.png';
+  $('profile-avatar').src = a.avatar || '/media/default_avatar.png';
+  $('profile-name').textContent = a.display_name || a.username || '';
+  $('profile-acct').textContent = `@${a.acct || a.username || ''}`;
+  $('profile-year').textContent = a.created_at ? new Date(a.created_at).getFullYear() : '';
+  $('profile-counts').replaceChildren();
+  for (const [label, value] of [['Příspěvky', a.statuses_count ?? 0], ['Sledující', a.followers_count ?? 0], ['Sledovaní', a.following_count ?? 0]]) {
+    const item = el('span', 'profile-count');
+    item.append(el('strong', '', String(value)), ` ${label}`);
+    $('profile-counts').append(item);
+  }
+  const note = $('profile-note');
+  note.replaceChildren(safeContent(a.note || ''));
+  const list = $('profile-list');
+  list.replaceChildren();
+  for (const status of data.statuses || []) {
+    list.append(renderStatusNode(status, { inThread: !signedIn }));
+  }
+  if ((data.statuses || []).length === 0) {
+    profileState.exhausted = true;
+    $('profile-hint').textContent = 'Žádné příspěvky.';
+    $('profile-hint').hidden = false;
+  } else {
+    $('profile-hint').hidden = true;
+  }
+}
+
+async function loadMoreProfile() {
+  if (profileState.loading || profileState.exhausted || !profileState.username) return;
+  profileState.loading = true;
+  const last = $('profile-list').lastElementChild;
+  const maxId = last ? last.dataset.statusId : null;
+  try {
+    const data = await api(`/web/profile/${encodeURIComponent(profileState.username)}${maxId ? `?max_id=${maxId}` : ''}`);
+    for (const status of data.statuses || []) {
+      $('profile-list').append(renderStatusNode(status, { inThread: !signedIn }));
+    }
+    if ((data.statuses || []).length === 0) {
+      profileState.exhausted = true;
+      $('profile-hint').textContent = 'Starší příspěvky už nejsou.';
+      $('profile-hint').hidden = false;
+    }
+  } catch (err) {
+    announce(err.message, 'error');
+  } finally {
+    profileState.loading = false;
+  }
+}
+
+new IntersectionObserver((entries) => {
+  if (entries.some((entry) => entry.isIntersecting)) loadMoreProfile();
+}, { rootMargin: '300px' }).observe($('profile-sentinel'));
+
+$('profile-back').addEventListener('click', () => {
+  if (history.state && history.state.fedijetProfile) {
+    history.back();
+  } else {
+    show(signedIn ? 'home' : 'login');
+  }
+});
+
+/* Anonymous visitors on a profile page get a sign-in shortcut. */
+$('login-nav-btn').addEventListener('click', () => {
+  if (location.pathname !== '/') history.pushState({}, '', '/');
+  show('login');
+});
+
+window.addEventListener('popstate', () => {
+  const username = parseProfilePath();
+  if (username !== null) {
+    openProfile(username);
+  } else {
+    show(signedIn ? 'home' : 'login');
+  }
+});
+
 function renderProfile(profile) {
   // textContent everywhere — no HTML injection from server data.
   $('settings-who').textContent = `@${profile.username}@${profile.domain}`;
@@ -737,19 +863,29 @@ async function boot() {
   }
   try {
     const profile = await api('/web/session');
+    signedIn = true;
     renderProfile(profile);
     renderAdmin(profile);
     resetTimeline();
-    show('home');
     showSection('user');
     showTab('user', 'profile');
-  } catch (err) {
-    if (err.status === 401) {
-      $('login-domain').textContent = location.host;
-      show('login');
+    const profileUser = parseProfilePath();
+    if (profileUser !== null) {
+      openProfile(profileUser);
     } else {
+      show('home');
+    }
+  } catch (err) {
+    signedIn = false;
+    if (err.status !== 401) {
       announce(err.message, 'error');
-      $('login-domain').textContent = location.host;
+    }
+    $('login-domain').textContent = location.host;
+    const profileUser = parseProfilePath();
+    if (profileUser !== null) {
+      $('login-nav-btn').classList.remove('hidden');
+      openProfile(profileUser);
+    } else {
       show('login');
     }
   }
@@ -768,6 +904,8 @@ $('login-form').addEventListener('submit', async (event) => {
       }),
     });
     $('login-password').value = '';
+    signedIn = true;
+    $('login-nav-btn').classList.add('hidden');
     renderProfile(profile);
     renderAdmin(profile);
     resetTimeline();
@@ -985,6 +1123,8 @@ $('logout-btn').addEventListener('click', async () => {
   try {
     await api('/web/logout', { method: 'POST' });
   } catch (err) { /* even on failure, drop to the login view */ }
+  signedIn = false;
+  if (location.pathname !== '/') history.pushState({}, '', '/');
   show('login');
   announce('Odhlášeno.');
 });

@@ -209,7 +209,9 @@ final class StatusRepo
         if (str_contains($vis, ':v') && $visibilityFilter !== '') {
             $params['v'] = $visibilityFilter;
         }
-        if ($viewerAccountId !== $accountId) {
+        if ($viewerAccountId !== $accountId
+            && !in_array($visibilityFilter, ['public', 'unlisted'], true)) {
+            // The public/unlisted filter does not reference :viewer in SQL.
             $params['viewer'] = $viewerAccountId;
         }
         if ($maxId !== null) {

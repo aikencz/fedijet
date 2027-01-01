@@ -24,6 +24,7 @@
   </nav>
   <span class="spacer"></span>
   <button id="theme-toggle" class="btn btn-ghost" type="button" aria-label="Přepnout barevné téma" title="Přepnout téma">☀/☾</button>
+  <button id="login-nav-btn" class="btn btn-ghost hidden" type="button">Přihlásit se</button>
   <button id="logout-btn" class="btn btn-ghost hidden" type="button">Odhlásit se</button>
 </header>
 
@@ -72,6 +73,26 @@
   <section id="view-thread" class="hidden" aria-label="Konverzace">
     <button id="thread-back" class="btn btn-ghost" type="button">← Zpět na osu</button>
     <div id="thread-list" class="timeline"></div>
+  </section>
+
+  <section id="view-profile" class="hidden" aria-label="Profil uživatele">
+    <button id="profile-back" class="btn btn-ghost" type="button">← Zpět</button>
+    <div class="card profile-card">
+      <img id="profile-header" class="profile-header" src="/media/default_header.png" alt="">
+      <div class="profile-top">
+        <img id="profile-avatar" class="profile-avatar" src="/media/default_avatar.png" alt="Avatar">
+        <div>
+          <h2 id="profile-name"></h2>
+          <p id="profile-acct" class="post-acct"></p>
+        </div>
+      </div>
+      <p class="hint">Na serveru od roku <span id="profile-year"></span></p>
+      <p id="profile-counts" class="profile-counts"></p>
+      <div id="profile-note" class="post-content"></div>
+    </div>
+    <div id="profile-list" class="timeline"></div>
+    <p id="profile-hint" class="hint" hidden></p>
+    <div id="profile-sentinel" aria-hidden="true"></div>
   </section>
 
   <section id="view-settings" class="hidden" aria-labelledby="settings-heading">

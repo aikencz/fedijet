@@ -37,7 +37,6 @@ final class V1
         OAuthorize::routes($r);
         $r->get('/media/{id}', fn (Ctx $x, Request $q, array $p): Response => self::mediaBinary($x, $p), auth: false);
         $r->get('/@{username}/{id}', fn (Ctx $x, Request $q, array $p): Response => self::webStatus($x, $p), auth: false);
-        $r->get('/@{username}', fn (Ctx $x, Request $q, array $p): Response => self::webProfile($x, $p), auth: false);
 
         // Accounts
         $r->get('/api/v1/accounts/verify_credentials', fn (Ctx $x): Response => self::verifyCredentials($x));
@@ -1774,18 +1773,6 @@ final class V1
             '<article><header><strong>@' . htmlspecialchars($status['username'], ENT_QUOTES, 'UTF-8') . '</strong></header>'
             . '<p>' . htmlspecialchars($text, ENT_QUOTES, 'UTF-8') . '</p></article>',
             $apUri !== '' ? $apUri : null
-        );
-    }
-
-    private static function webProfile(Ctx $x, array $p): Response
-    {
-        $user = $x->c->users()->findByUsername($x->domain['id'], $p['username']);
-        $account = $user === null ? null : $x->c->accounts()->findByUserId((int) $user['id']);
-
-        return self::webPage(
-            '@' . $p['username'] . '@' . $x->domain['host'],
-            '<article><h1>@' . htmlspecialchars($p['username'], ENT_QUOTES, 'UTF-8') . '</h1>'
-            . '<p>' . htmlspecialchars((string) ($account['note'] ?? 'Profile'), ENT_QUOTES, 'UTF-8') . '</p></article>'
         );
     }
 

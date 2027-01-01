@@ -24,6 +24,7 @@ final class Web
     {
         $r->post('/web/login', fn (Ctx $x, Request $q): Response => self::login($x, $q), auth: false);
         $r->get('/web/timeline', fn (Ctx $x, Request $q): Response => self::timeline($x, $q), auth: false);
+        $r->get('/web/profile/{username}', fn (Ctx $x, Request $q, array $p): Response => self::profilePage($x, $q, (string) $p['username']), auth: false);
         $r->get('/web/thread/{id}', fn (Ctx $x, Request $q, array $p): Response => self::thread($x, $q, (int) $p['id']), auth: false);
         $r->post('/web/statuses/{id}/favourite', fn (Ctx $x, Request $q, array $p): Response => self::statusAction($x, $q, (int) $p['id'], 'favourite'), auth: false);
         $r->post('/web/statuses/{id}/unfavourite', fn (Ctx $x, Request $q, array $p): Response => self::statusAction($x, $q, (int) $p['id'], 'unfavourite'), auth: false);
@@ -184,6 +185,39 @@ final class Web
         );
 
         return Response::json(['statuses' => $statuses]);
+    }
+
+    /**
+     * GET /web/profile/{username} — public profile of a local user with
+     * their statuses. Anonymous visitors only see public posts; the signed-in
+     * viewer sees everything they may see (own, followed private, mentions).
+     */
+    private static function profilePage(Ctx $x, Request $q, string $username): Response
+    {
+        $username = ltrim(trim($username), '@');
+        $account = $x->c->db()->queryOne(
+            'SELECT * FROM accounts
+             WHERE is_remote = false AND user_id IS NOT NULL AND disabled = false
+               AND domain_id = :d AND lower(username) = lower(:u)',
+            ['d' => (int) $x->domain['id'], 'u' => $username]
+        );
+        if ($account === null) {
+            throw new ApiError(404, 'Record not found.');
+        }
+        $current = self::currentUser($x, $q);
+        $viewerId = $current !== null && $current['account'] !== null ? (int) $current['account']['id'] : 0;
+        $rows = $x->c->statuses()->byAccount(
+            (int) $account['id'],
+            $viewerId,
+            $q->str('max_id') ?: null,
+            (int) $q->str('limit', '20'),
+            $viewerId === 0 ? 'public' : ''
+        );
+
+        return Response::json([
+            'account' => $x->c->serializers()->account($account, $viewerId, $x->domain['host']),
+            'statuses' => array_map(fn (array $r): array => $x->c->serializers()->status($r, $viewerId), $rows),
+        ]);
     }
 
     /** GET /web/thread/{id} — one status with its conversation, top-down. */
