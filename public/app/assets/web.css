@@ -463,3 +463,25 @@ select {
   color: var(--text);
 }
 .tag-menu-item:hover { background: var(--bg); }
+
+/* ---------- Markdown in post content ---------- */
+.post-content blockquote {
+  border-left: 3px solid var(--border);
+  margin: .5rem 0;
+  padding: .2rem 0 .2rem .75rem;
+  color: var(--text-muted);
+}
+.post-content pre {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: .75rem;
+  overflow-x: auto;
+}
+.post-content code {
+  background: var(--bg);
+  border-radius: 4px;
+  padding: .1rem .3rem;
+}
+.post-content pre code { background: transparent; padding: 0; }
+.post-content ul, .post-content ol { margin: .5rem 0; padding-left: 1.5rem; }
