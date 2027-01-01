@@ -227,8 +227,10 @@ final class Web
      */
     private static function tagPage(Ctx $x, Request $q, string $name): Response
     {
-        $name = ltrim(trim($name), '#');
-        if ($name === '' || preg_match('/^[A-Za-z0-9_\-]+$/u', $name) !== 1) {
+        // Path params arrive percent-encoded; tags may contain letters
+        // outside ASCII (diacritics).
+        $name = rawurldecode(ltrim(trim($name), '#'));
+        if ($name === '' || preg_match('/^[\p{L}\p{N}_]{1,64}$/u', $name) !== 1) {
             throw new ApiError(404, 'Record not found.');
         }
         $current = self::currentUser($x, $q);

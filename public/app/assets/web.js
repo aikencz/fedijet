@@ -519,9 +519,14 @@ function openTagMenu(link, tag, remoteHost) {
     menu.append(remoteItem);
   }
   const rect = link.getBoundingClientRect();
-  menu.style.left = `${rect.left}px`;
-  menu.style.top = `${rect.bottom + 4}px`;
   document.body.append(menu);
+  // Keep the menu inside the viewport; flip above the link when needed.
+  const left = Math.max(8, Math.min(rect.left, window.innerWidth - menu.offsetWidth - 8));
+  const top = rect.bottom + 4 + menu.offsetHeight > window.innerHeight
+    ? Math.max(8, rect.top - menu.offsetHeight - 4)
+    : rect.bottom + 4;
+  menu.style.left = `${left}px`;
+  menu.style.top = `${top}px`;
   setTimeout(() => document.addEventListener('click', closeTagMenu, { once: true }), 0);
 }
 
@@ -533,7 +538,7 @@ function linkifyHashtags(container, isRemote, remoteHost) {
       textNodes.push(walker.currentNode);
     }
   }
-  const pattern = /(^|[\s.,;:!?()\[\]"'<>])#([A-Za-z0-9_][A-Za-z0-9_\-]*)/g;
+  const pattern = /(^|[\s.,;:!?()\[\]"'<>])#([\p{L}\p{N}_]{1,64})/gu;
   for (const node of textNodes) {
     const text = node.nodeValue;
     if (!text.includes('#')) continue;
@@ -647,15 +652,18 @@ function renderStatusNode(status, { inThread = false } = {}) {
     content.addEventListener('click', (event) => {
       const link = event.target.closest('a[href]');
       if (!link || link.classList.contains('tag-link')) return;
-      const href = link.getAttribute('href') || '';
+      let href = link.getAttribute('href') || '';
+      try {
+        href = decodeURIComponent(href);
+      } catch (e) { /* keep raw */ }
       let tag = null;
-      const match = href.match(/\/tags\/([A-Za-z0-9_\-]+)/);
+      const match = href.match(/\/tags\/([\p{L}\p{N}_]{1,64})/u);
       if (match) {
         tag = match[1];
       } else if (link.getAttribute('rel') === 'tag' || link.classList.contains('hashtag')) {
         tag = (link.textContent || '').replace(/^#/, '').trim();
       }
-      if (!tag || !/^[A-Za-z0-9_\-]+$/.test(tag)) return;
+      if (!tag || !/^[\p{L}\p{N}_]{1,64}$/u.test(tag)) return;
       event.preventDefault();
       event.stopPropagation();
       openTagMenu(link, tag, remoteHost);
@@ -845,13 +853,17 @@ let profileState = { username: null, loading: false, exhausted: false };
 
 /* Client-side routes: /@username (local profile), /tags/name (hashtag). */
 function currentRoute() {
-  let match = location.pathname.match(/^\/@([A-Za-z0-9_.\-]+)/);
+  let path = location.pathname;
+  try {
+    path = decodeURIComponent(path);
+  } catch (e) { /* keep raw */ }
+  let match = path.match(/^\/@([A-Za-z0-9_.\-]+)/);
   if (match) {
-    return { type: 'profile', name: decodeURIComponent(match[1]) };
+    return { type: 'profile', name: match[1] };
   }
-  match = location.pathname.match(/^\/tags\/([A-Za-z0-9_\-]+)/);
+  match = path.match(/^\/tags\/([\p{L}\p{N}_]{1,64})/u);
   if (match) {
-    return { type: 'tag', name: decodeURIComponent(match[1]) };
+    return { type: 'tag', name: match[1] };
   }
 
   return null;
@@ -871,14 +883,18 @@ function openRoute(route) {
 }
 
 async function openProfile(username, { push = false } = {}) {
+  // Capture the scroll position before any view switch shrinks the page
+  // (scroll anchoring would otherwise move it first).
+  const savedScroll = window.scrollY;
+  if (push) {
+    history.replaceState({ scroll: savedScroll }, '', location.href);
+    history.pushState({ fedijetProfile: username }, '', `/@${encodeURIComponent(username)}`);
+  }
   try {
     const data = await api(`/web/profile/${encodeURIComponent(username)}`);
     profileState = { username, loading: false, exhausted: false };
     renderProfileView(data);
     show('profile');
-    if (push) {
-      history.pushState({ fedijetProfile: username }, '', `/@${username}`);
-    }
     window.scrollTo(0, 0);
   } catch (err) {
     announce(err.message, 'error');
@@ -954,6 +970,11 @@ $('profile-back').addEventListener('click', () => {
 let tagState = { name: null, loading: false, exhausted: false };
 
 async function openTag(name, { push = false } = {}) {
+  const savedScroll = window.scrollY;
+  if (push) {
+    history.replaceState({ scroll: savedScroll }, '', location.href);
+    history.pushState({ fedijetTag: name }, '', `/tags/${encodeURIComponent(name)}`);
+  }
   try {
     const data = await api(`/web/tags/${encodeURIComponent(name)}`);
     tagState = { name, loading: false, exhausted: false };
@@ -971,9 +992,6 @@ async function openTag(name, { push = false } = {}) {
       $('tag-hint').hidden = true;
     }
     show('tag');
-    if (push) {
-      history.pushState({ fedijetTag: name }, '', `/tags/${name}`);
-    }
     window.scrollTo(0, 0);
   } catch (err) {
     announce(err.message, 'error');
@@ -1021,7 +1039,12 @@ $('login-nav-btn').addEventListener('click', () => {
   show('login');
 });
 
-window.addEventListener('popstate', () => openRoute(currentRoute()));
+window.addEventListener('popstate', (event) => {
+  openRoute(currentRoute());
+  if (event.state && typeof event.state.scroll === 'number') {
+    window.scrollTo(0, event.state.scroll);
+  }
+});
 
 function renderProfile(profile) {
   // textContent everywhere — no HTML injection from server data.

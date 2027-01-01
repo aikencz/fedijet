@@ -284,6 +284,31 @@ final class Console
 
                 return 0;
 
+            case 'tags:backfill':
+                // Federated posts ingested before tag extraction existed have
+                // no status_tags rows; re-extract hashtags from their content.
+                $rows = $this->c->db()->query(
+                    'SELECT s.id, s.content, s.content_is_html
+                     FROM statuses s
+                     JOIN accounts a ON a.id = s.account_id
+                     WHERE a.is_remote = true AND s.deleted_at IS NULL
+                       AND NOT EXISTS (SELECT 1 FROM status_tags st WHERE st.status_id = s.id)'
+                );
+                $count = 0;
+                foreach ($rows as $row) {
+                    $tags = \Fedijet\Repo\StatusRepo::extractTags(
+                        (string) $row['content'],
+                        (bool) $row['content_is_html']
+                    );
+                    if ($tags !== []) {
+                        $this->c->statuses()->setTags((int) $row['id'], $tags);
+                        $count += count($tags);
+                    }
+                }
+                echo 'Backfilled tags for ' . count($rows) . " remote statuses ({$count} tags).\n";
+
+                return 0;
+
             case 'keys:generate':
                 foreach ($this->c->users()->all() as $user) {
                     $row = $this->c->db()->queryOne('SELECT public_key FROM users WHERE id = :i', ['i' => $user['id']]);
@@ -321,6 +346,7 @@ Commands:
   token:revoke <token>
   status:list-boosts
   status:delete <status-or-wrapper-id>
+  tags:backfill                 Re-extract hashtags from federated statuses missing them
   keys:generate                   Generate missing ActivityPub keypairs for users
 
 TXT;
