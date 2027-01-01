@@ -5,17 +5,25 @@
 
 const $ = (id) => document.getElementById(id);
 
-/* Two-level navigation: primary tabs in the top bar switch main views
-   (home timeline / settings); settings holds its own secondary tablist. */
+/* Three-level navigation: primary tabs in the top bar switch main views
+   (home timeline / settings); settings holds a section tablist
+   (user settings / administration) and each section its own tablist. */
 const primary = [
   { id: 'home', tab: $('ptab-home'), view: $('view-timeline') },
   { id: 'settings', tab: $('ptab-settings'), view: $('view-settings') },
 ];
 
+const sections = [
+  { id: 'user', tab: $('stab-user'), panel: $('settings-user') },
+  { id: 'admin', tab: $('stab-admin'), panel: $('settings-admin') },
+];
+
 const tabGroups = {
-  settings: [
+  user: [
     { id: 'profile', tab: $('tab-profile'), panel: $('panel-profile') },
     { id: 'password', tab: $('tab-password'), panel: $('panel-password') },
+  ],
+  admin: [
     { id: 'config', tab: $('tab-config'), panel: $('panel-config') },
     { id: 'domains', tab: $('tab-domains'), panel: $('panel-domains') },
     { id: 'users', tab: $('tab-users'), panel: $('panel-users') },
@@ -29,6 +37,20 @@ function showPrimary(name) {
     tab.setAttribute('aria-selected', String(active));
     tab.tabIndex = active ? 0 : -1;
     view.classList.toggle('hidden', !active);
+  }
+}
+
+function showSection(name) {
+  for (const { id, tab, panel } of sections) {
+    const active = id === name;
+    tab.setAttribute('aria-selected', String(active));
+    tab.tabIndex = active ? 0 : -1;
+    panel.classList.toggle('hidden', !active);
+  }
+  // Keep a selected tab inside the shown section.
+  const selected = tabGroups[name].some((t) => t.tab.getAttribute('aria-selected') === 'true');
+  if (!selected) {
+    showTab(name, tabGroups[name][0].id);
   }
 }
 
@@ -51,6 +73,21 @@ for (const { id, tab } of primary) {
       ? visible[(index + 1) % visible.length]
       : visible[(index - 1 + visible.length) % visible.length];
     showPrimary(next.id);
+    next.tab.focus();
+    event.preventDefault();
+  });
+}
+
+for (const { id, tab } of sections) {
+  tab.addEventListener('click', () => showSection(id));
+  tab.addEventListener('keydown', (event) => {
+    if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
+    const visible = sections.filter((s) => !s.tab.hidden);
+    const index = visible.findIndex((s) => s.tab === tab);
+    const next = event.key === 'ArrowRight'
+      ? visible[(index + 1) % visible.length]
+      : visible[(index - 1 + visible.length) % visible.length];
+    showSection(next.id);
     next.tab.focus();
     event.preventDefault();
   });
@@ -122,9 +159,7 @@ async function api(path, options = {}) {
 
 async function renderAdmin(profile) {
   const isAdmin = profile.role !== 'user';
-  for (const id of ['tab-config', 'tab-domains', 'tab-users']) {
-    $(id).hidden = !isAdmin;
-  }
+  $('stab-admin').hidden = !isAdmin;
   if (!isAdmin) {
     return;
   }
@@ -637,7 +672,8 @@ async function boot() {
     renderAdmin(profile);
     resetTimeline();
     show('home');
-    showTab('settings', 'profile');
+    showSection('user');
+    showTab('user', 'profile');
   } catch (err) {
     if (err.status === 401) {
       $('login-domain').textContent = location.host;
@@ -667,7 +703,8 @@ $('login-form').addEventListener('submit', async (event) => {
     renderAdmin(profile);
     resetTimeline();
     show('home');
-    showTab('settings', 'profile');
+    showSection('user');
+    showTab('user', 'profile');
     announce(`Přihlášeno jako @${profile.username}.`);
   } catch (err) {
     announce(err.message, 'error');

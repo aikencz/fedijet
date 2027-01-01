@@ -79,19 +79,21 @@
     <p class="hint">Přihlášen jako <strong id="settings-who"></strong></p>
 
     <div class="tabs" role="tablist" aria-label="Části nastavení">
-      <button class="tab" id="tab-profile" type="button" role="tab"
-              aria-controls="panel-profile" aria-selected="true">Profil</button>
-      <button class="tab" id="tab-password" type="button" role="tab"
-              aria-controls="panel-password" aria-selected="false">Změna hesla</button>
-      <button class="tab" id="tab-config" type="button" role="tab"
-              aria-controls="panel-config" aria-selected="false" hidden>Konfigurace</button>
-      <button class="tab" id="tab-domains" type="button" role="tab" tabindex="-1"
-              aria-controls="panel-domains" aria-selected="false" hidden>Domény</button>
-      <button class="tab" id="tab-users" type="button" role="tab" tabindex="-1"
-              aria-controls="panel-users" aria-selected="false" hidden>Uživatelé</button>
+      <button class="tab" id="stab-user" type="button" role="tab"
+              aria-controls="settings-user" aria-selected="true">Nastavení uživatele</button>
+      <button class="tab" id="stab-admin" type="button" role="tab" tabindex="-1"
+              aria-controls="settings-admin" aria-selected="false" hidden>Administrace</button>
     </div>
 
-    <div id="panel-profile" class="tabpanel" role="tabpanel" aria-labelledby="tab-profile">
+    <div id="settings-user" role="tabpanel" aria-labelledby="stab-user">
+      <div class="tabs" role="tablist" aria-label="Uživatelské části">
+        <button class="tab" id="tab-profile" type="button" role="tab"
+                aria-controls="panel-profile" aria-selected="true">Profil</button>
+        <button class="tab" id="tab-password" type="button" role="tab" tabindex="-1"
+                aria-controls="panel-password" aria-selected="false">Změna hesla</button>
+      </div>
+
+      <div id="panel-profile" class="tabpanel" role="tabpanel" aria-labelledby="tab-profile">
       <div class="card">
         <h2>Profil</h2>
         <form id="profile-form" novalidate>
@@ -177,7 +179,19 @@
         <p class="hint">Změnou hesla se ostatní přihlášení na ostatních zařízeních odhlásí.</p>
       </div>
     </div>
-    <div id="panel-config" class="tabpanel hidden" role="tabpanel" aria-labelledby="tab-config">
+    </div>
+
+    <div id="settings-admin" class="hidden" role="tabpanel" aria-labelledby="stab-admin">
+      <div class="tabs" role="tablist" aria-label="Části administrace">
+        <button class="tab" id="tab-config" type="button" role="tab"
+                aria-controls="panel-config" aria-selected="true">Konfigurace</button>
+        <button class="tab" id="tab-domains" type="button" role="tab" tabindex="-1"
+                aria-controls="panel-domains" aria-selected="false">Domény</button>
+        <button class="tab" id="tab-users" type="button" role="tab" tabindex="-1"
+                aria-controls="panel-users" aria-selected="false">Uživatelé</button>
+      </div>
+
+    <div id="panel-config" class="tabpanel" role="tabpanel" aria-labelledby="tab-config">
       <div class="card">
         <h2>Konfigurace</h2>
         <p class="hint">Nastavení serveru ukládaná v databázové konfiguraci. Změny platí okamžitě.</p>
@@ -224,6 +238,7 @@
           <button class="btn btn-primary" type="submit">Vytvořit uživatele</button>
         </form>
       </div>
+    </div>
     </div>
   </section>
 
