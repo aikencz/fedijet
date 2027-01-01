@@ -61,7 +61,7 @@ final class App
         return new Response(200, $html, [
             'Content-Type' => 'text/html; charset=utf-8',
             'Cache-Control' => 'no-store',
-            'Content-Security-Policy' => "default-src 'self'; img-src 'self' data:; "
+            'Content-Security-Policy' => "default-src 'self'; img-src 'self' data: https:; "
                 . "style-src 'self'; script-src 'self'; connect-src 'self'; "
                 . "frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
             'X-Content-Type-Options' => 'nosniff',

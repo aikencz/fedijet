@@ -507,6 +507,31 @@ function renderStatusNode(status, { inThread = false } = {}) {
   content.append(safeContent(shown.content));
   article.append(content);
 
+  const media = shown.media_attachments || [];
+  if (media.length > 0) {
+    const wrap = el('div', 'post-media');
+    for (const att of media) {
+      if (att.type === 'image') {
+        const img = el('img', 'post-media-img');
+        img.src = att.preview_url || att.url;
+        img.alt = att.description || 'Obrázek v příspěvku';
+        img.loading = 'lazy';
+        img.addEventListener('click', (event) => {
+          event.stopPropagation();
+          openLightbox(att.url, img.alt);
+        });
+        wrap.append(img);
+      } else {
+        const link = el('a', 'post-media-link', att.type === 'video' ? '▶ video' : '♪ audio');
+        link.href = att.url;
+        link.target = '_blank';
+        link.rel = 'noopener';
+        wrap.append(link);
+      }
+    }
+    article.append(wrap);
+  }
+
   const actions = el('div', 'post-actions');
   const favBtn = el('button', 'btn btn-ghost post-action');
   favBtn.type = 'button';
@@ -616,6 +641,26 @@ function resetTimeline() {
 new IntersectionObserver((entries) => {
   if (entries.some((entry) => entry.isIntersecting)) loadTimeline();
 }, { rootMargin: '300px' }).observe(timelineSentinel);
+
+/* Image lightbox: shows the full image at most as large as the window
+   (natural size when it fits). Closes on click anywhere or Escape. */
+function openLightbox(src, alt) {
+  $('lightbox-img').src = src;
+  $('lightbox-img').alt = alt || '';
+  $('lightbox').classList.remove('hidden');
+}
+
+function closeLightbox() {
+  $('lightbox').classList.add('hidden');
+  $('lightbox-img').removeAttribute('src');
+}
+
+$('lightbox').addEventListener('click', closeLightbox);
+document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && !$('lightbox').classList.contains('hidden')) {
+    closeLightbox();
+  }
+});
 
 async function openThread(id) {
   try {
