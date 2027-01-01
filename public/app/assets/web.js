@@ -495,13 +495,37 @@ function renderStatusNode(status, { inThread = false } = {}) {
   avatar.src = (shown.account && shown.account.avatar) || '/media/default_avatar.png';
   avatar.alt = 'Avatar';
   avatar.loading = 'lazy';
+  // Remote accounts link out to their profile on their home instance;
+  // local profiles get their own page in a later step.
+  const account = shown.account;
+  const remoteProfile = account && account.is_remote && account.url ? account.url : null;
   const meta = el('div', 'post-meta');
-  meta.append(el('strong', 'post-author', nameOf(shown.account)));
-  meta.append(el('span', 'post-acct', shown.account ? `@${shown.account.acct || shown.account.username}` : ''));
+  if (remoteProfile) {
+    const profileLink = el('a', 'post-profile');
+    profileLink.href = remoteProfile;
+    profileLink.target = '_blank';
+    profileLink.rel = 'noopener noreferrer';
+    profileLink.append(
+      el('strong', 'post-author', nameOf(account)),
+      el('span', 'post-acct', `@${account.acct || account.username}`)
+    );
+    profileLink.addEventListener('click', (event) => event.stopPropagation());
+    meta.append(profileLink);
+    const avatarLink = el('a', 'post-avatar-link');
+    avatarLink.href = remoteProfile;
+    avatarLink.target = '_blank';
+    avatarLink.rel = 'noopener noreferrer';
+    avatarLink.append(avatar);
+    avatarLink.addEventListener('click', (event) => event.stopPropagation());
+    head.append(avatarLink, meta);
+  } else {
+    meta.append(el('strong', 'post-author', nameOf(account)));
+    meta.append(el('span', 'post-acct', account ? `@${account.acct || account.username}` : ''));
+    head.append(avatar, meta);
+  }
   const time = el('time', 'post-time', formatTime(shown.created_at));
   time.dateTime = shown.created_at;
   meta.append(time);
-  head.append(avatar, meta);
   article.append(head);
   const content = el('div', 'post-content');
   content.append(safeContent(shown.content));

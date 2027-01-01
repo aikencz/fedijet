@@ -373,3 +373,17 @@ select {
   object-fit: contain;
   border-radius: 4px;
 }
+
+/* ---------- Profile links in posts (remote accounts) ---------- */
+.post-profile {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: .4rem;
+  text-decoration: none;
+  color: inherit;
+}
+.post-profile:hover .post-author { text-decoration: underline; }
+.post-profile:hover .post-acct { color: var(--accent); }
+.post-avatar-link { flex: none; display: inline-flex; }
+.post-avatar-link .post-avatar:hover { outline: 2px solid var(--accent); }

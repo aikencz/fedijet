@@ -87,6 +87,7 @@ final class Serializers
             'id' => (string) $id,
             'username' => $username,
             'acct' => $acct,
+            'is_remote' => $isRemote,
             'display_name' => (string) $accountRow['display_name'],
             'locked' => (bool) $accountRow['locked'],
             'bot' => (bool) $accountRow['bot'],
