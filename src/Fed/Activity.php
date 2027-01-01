@@ -66,6 +66,15 @@ final class Activity
                 'name' => '@' . $mention['username'] . ($mention['domain_host'] ? '@' . $mention['domain_host'] : ''),
             ];
         }
+        // Hashtags federate as tag entries so remote servers index them.
+        foreach ($c->db()->query('SELECT tag FROM status_tags WHERE status_id = :i', ['i' => (int) $statusRow['id']]) as $t) {
+            $name = (string) $t['tag'];
+            $tags[] = [
+                'type' => 'Hashtag',
+                'href' => $base . '/tags/' . rawurlencode($name),
+                'name' => '#' . $name,
+            ];
+        }
 
         return [
             'id' => $statusUri,
