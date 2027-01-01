@@ -119,6 +119,13 @@ final class V1
         $r->get('/api/v1/notifications/{id}', fn (Ctx $x, Request $q, array $p): Response => self::notification($x, (int) $p['id']));
         $r->post('/api/v1/notifications/clear', fn (Ctx $x): Response => self::notificationsClear($x));
         $r->post('/api/v1/notifications/{id}/dismiss', fn (Ctx $x, Request $q, array $p): Response => self::notificationsDismiss($x, (int) $p['id']));
+        // The v2 endpoints mirror v1 (same payload; they exist for push-aware
+        // clients such as Fedilab, which call the v2 paths).
+        $r->get('/api/v2/notifications', fn (Ctx $x, Request $q): Response => self::notifications($x, $q));
+        $r->get('/api/v2/notifications/unread_count', fn (Ctx $x): Response => self::notificationsUnreadCount($x));
+        $r->get('/api/v2/notifications/{id}', fn (Ctx $x, Request $q, array $p): Response => self::notification($x, (int) $p['id']));
+        $r->post('/api/v2/notifications/clear', fn (Ctx $x): Response => self::notificationsClear($x));
+        $r->post('/api/v2/notifications/{id}/dismiss', fn (Ctx $x, Request $q, array $p): Response => self::notificationsDismiss($x, (int) $p['id']));
         $r->get('/api/v1/conversations', fn (Ctx $x, Request $q): Response => self::conversations($x, $q));
         $r->post('/api/v1/conversations/{id}/read', fn (Ctx $x, Request $q, array $p): Response => self::conversationRead($x, (string) $p['id']));
         $r->delete('/api/v1/conversations/{id}', fn (Ctx $x, Request $q, array $p): Response => self::conversationDelete($x, (string) $p['id']));
@@ -1714,7 +1721,15 @@ final class V1
             $out[] = $x->c->serializers()->notification($row, $accountId, $status);
         }
 
+        $x->c->notifications()->markAllSeen($accountId);
+
         return Response::json($out);
+    }
+
+    /** GET /api/v2/notifications/unread_count */
+    private static function notificationsUnreadCount(Ctx $x): Response
+    {
+        return Response::json(['count' => $x->c->notifications()->unreadCount($x->requireAccountId())]);
     }
 
     private static function notification(Ctx $x, int $id): Response

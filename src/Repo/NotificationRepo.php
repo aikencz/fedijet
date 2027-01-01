@@ -48,6 +48,25 @@ final class NotificationRepo
         );
     }
 
+    /** Marks every notification of the account as seen (used by the unread count). */
+    public function markAllSeen(int $accountId): void
+    {
+        $this->db->execute(
+            'UPDATE notifications SET seen = true WHERE account_id = :a AND seen = false',
+            ['a' => $accountId]
+        );
+    }
+
+    public function unreadCount(int $accountId): int
+    {
+        $row = $this->db->queryOne(
+            'SELECT count(*) AS c FROM notifications WHERE account_id = :a AND seen = false',
+            ['a' => $accountId]
+        );
+
+        return (int) ($row['c'] ?? 0);
+    }
+
     public function dismiss(int $accountId, int $notificationId): void
     {
         $this->db->execute(
