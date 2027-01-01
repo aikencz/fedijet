@@ -430,3 +430,7 @@ select {
   cursor: pointer;
   text-align: left;
 }
+
+/* ---------- Hashtag page ---------- */
+#tag-back { margin-bottom: 1rem; }
+#tag-list { margin-top: 1rem; }

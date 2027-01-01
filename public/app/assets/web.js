@@ -116,6 +116,7 @@ function show(viewName) {
   $('view-timeline').classList.toggle('hidden', isLogin || viewName !== 'home');
   $('view-thread').classList.toggle('hidden', isLogin || viewName !== 'thread');
   $('view-profile').classList.toggle('hidden', isLogin || viewName !== 'profile');
+  $('view-tag').classList.toggle('hidden', isLogin || viewName !== 'tag');
   $('view-settings').classList.toggle('hidden', isLogin || viewName !== 'settings');
   $('primary-tabs').hidden = isLogin;
   $('logout-btn').classList.toggle('hidden', isLogin);
@@ -732,10 +733,31 @@ $('thread-back').addEventListener('click', () => {
 let signedIn = false;
 let profileState = { username: null, loading: false, exhausted: false };
 
-function parseProfilePath() {
-  const match = location.pathname.match(/^\/@([A-Za-z0-9_.\-]+)/);
+/* Client-side routes: /@username (local profile), /tags/name (hashtag). */
+function currentRoute() {
+  let match = location.pathname.match(/^\/@([A-Za-z0-9_.\-]+)/);
+  if (match) {
+    return { type: 'profile', name: decodeURIComponent(match[1]) };
+  }
+  match = location.pathname.match(/^\/tags\/([A-Za-z0-9_\-]+)/);
+  if (match) {
+    return { type: 'tag', name: decodeURIComponent(match[1]) };
+  }
 
-  return match ? decodeURIComponent(match[1]) : null;
+  return null;
+}
+
+function openRoute(route) {
+  if (route === null) {
+    show(signedIn ? 'home' : 'login');
+
+    return;
+  }
+  if (route.type === 'profile') {
+    openProfile(route.name);
+  } else {
+    openTag(route.name);
+  }
 }
 
 async function openProfile(username, { push = false } = {}) {
@@ -812,6 +834,73 @@ $('profile-back').addEventListener('click', () => {
   if (history.state && history.state.fedijetProfile) {
     history.back();
   } else {
+    if (location.pathname !== '/') history.pushState({}, '', '/');
+    show(signedIn ? 'home' : 'login');
+  }
+});
+
+/* ---------- Hashtag page (card and /tags/name URL) ---------- */
+
+let tagState = { name: null, loading: false, exhausted: false };
+
+async function openTag(name, { push = false } = {}) {
+  try {
+    const data = await api(`/web/tags/${encodeURIComponent(name)}`);
+    tagState = { name, loading: false, exhausted: false };
+    $('tag-name').textContent = `#${data.tag || name}`;
+    const list = $('tag-list');
+    list.replaceChildren();
+    for (const status of data.statuses || []) {
+      list.append(renderStatusNode(status, { inThread: !signedIn }));
+    }
+    if ((data.statuses || []).length === 0) {
+      tagState.exhausted = true;
+      $('tag-hint').textContent = 'Žádné příspěvky s tímto hashtagem.';
+      $('tag-hint').hidden = false;
+    } else {
+      $('tag-hint').hidden = true;
+    }
+    show('tag');
+    if (push) {
+      history.pushState({ fedijetTag: name }, '', `/tags/${name}`);
+    }
+    window.scrollTo(0, 0);
+  } catch (err) {
+    announce(err.message, 'error');
+  }
+}
+
+async function loadMoreTag() {
+  if (tagState.loading || tagState.exhausted || !tagState.name) return;
+  tagState.loading = true;
+  const last = $('tag-list').lastElementChild;
+  const maxId = last ? last.dataset.statusId : null;
+  try {
+    const data = await api(`/web/tags/${encodeURIComponent(tagState.name)}${maxId ? `?max_id=${maxId}` : ''}`);
+    for (const status of data.statuses || []) {
+      $('tag-list').append(renderStatusNode(status, { inThread: !signedIn }));
+    }
+    if ((data.statuses || []).length === 0) {
+      tagState.exhausted = true;
+      $('tag-hint').textContent = 'Starší příspěvky už nejsou.';
+      $('tag-hint').hidden = false;
+    }
+  } catch (err) {
+    announce(err.message, 'error');
+  } finally {
+    tagState.loading = false;
+  }
+}
+
+new IntersectionObserver((entries) => {
+  if (entries.some((entry) => entry.isIntersecting)) loadMoreTag();
+}, { rootMargin: '300px' }).observe($('tag-sentinel'));
+
+$('tag-back').addEventListener('click', () => {
+  if (history.state && history.state.fedijetTag) {
+    history.back();
+  } else {
+    if (location.pathname !== '/') history.pushState({}, '', '/');
     show(signedIn ? 'home' : 'login');
   }
 });
@@ -822,14 +911,7 @@ $('login-nav-btn').addEventListener('click', () => {
   show('login');
 });
 
-window.addEventListener('popstate', () => {
-  const username = parseProfilePath();
-  if (username !== null) {
-    openProfile(username);
-  } else {
-    show(signedIn ? 'home' : 'login');
-  }
-});
+window.addEventListener('popstate', () => openRoute(currentRoute()));
 
 function renderProfile(profile) {
   // textContent everywhere — no HTML injection from server data.
@@ -869,9 +951,9 @@ async function boot() {
     resetTimeline();
     showSection('user');
     showTab('user', 'profile');
-    const profileUser = parseProfilePath();
-    if (profileUser !== null) {
-      openProfile(profileUser);
+    const route = currentRoute();
+    if (route !== null) {
+      openRoute(route);
     } else {
       show('home');
     }
@@ -881,10 +963,10 @@ async function boot() {
       announce(err.message, 'error');
     }
     $('login-domain').textContent = location.host;
-    const profileUser = parseProfilePath();
-    if (profileUser !== null) {
+    const route = currentRoute();
+    if (route !== null) {
       $('login-nav-btn').classList.remove('hidden');
-      openProfile(profileUser);
+      openRoute(route);
     } else {
       show('login');
     }

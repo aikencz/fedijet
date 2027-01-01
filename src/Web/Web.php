@@ -25,6 +25,7 @@ final class Web
         $r->post('/web/login', fn (Ctx $x, Request $q): Response => self::login($x, $q), auth: false);
         $r->get('/web/timeline', fn (Ctx $x, Request $q): Response => self::timeline($x, $q), auth: false);
         $r->get('/web/profile/{username}', fn (Ctx $x, Request $q, array $p): Response => self::profilePage($x, $q, (string) $p['username']), auth: false);
+        $r->get('/web/tags/{name}', fn (Ctx $x, Request $q, array $p): Response => self::tagPage($x, $q, (string) $p['name']), auth: false);
         $r->get('/web/thread/{id}', fn (Ctx $x, Request $q, array $p): Response => self::thread($x, $q, (int) $p['id']), auth: false);
         $r->post('/web/statuses/{id}/favourite', fn (Ctx $x, Request $q, array $p): Response => self::statusAction($x, $q, (int) $p['id'], 'favourite'), auth: false);
         $r->post('/web/statuses/{id}/unfavourite', fn (Ctx $x, Request $q, array $p): Response => self::statusAction($x, $q, (int) $p['id'], 'unfavourite'), auth: false);
@@ -217,6 +218,31 @@ final class Web
         return Response::json([
             'account' => $x->c->serializers()->account($account, $viewerId, $x->domain['host']),
             'statuses' => array_map(fn (array $r): array => $x->c->serializers()->status($r, $viewerId), $rows),
+        ]);
+    }
+
+    /**
+     * GET /web/tags/{name} — public posts tagged with a hashtag, local and
+     * remote ones this server knows about, newest first.
+     */
+    private static function tagPage(Ctx $x, Request $q, string $name): Response
+    {
+        $name = ltrim(trim($name), '#');
+        if ($name === '' || preg_match('/^[A-Za-z0-9_\-]+$/u', $name) !== 1) {
+            throw new ApiError(404, 'Record not found.');
+        }
+        $current = self::currentUser($x, $q);
+        $viewerId = $current !== null && $current['account'] !== null ? (int) $current['account']['id'] : null;
+        $rows = $x->c->statuses()->byTag(
+            $name,
+            $viewerId,
+            $q->str('max_id') ?: null,
+            (int) $q->str('limit', '20')
+        );
+
+        return Response::json([
+            'tag' => $name,
+            'statuses' => array_map(fn (array $r): array => $x->c->serializers()->status($r, $viewerId ?? 0), $rows),
         ]);
     }
 
