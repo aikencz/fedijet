@@ -87,7 +87,7 @@ body {
 .spacer { flex: 1; }
 
 .container {
-  max-width: 34rem;
+  max-width: 51rem;
   margin: 0 auto;
   padding: 1.5rem 1rem 4rem;
 }
@@ -486,3 +486,10 @@ select {
 .post-content pre code { background: transparent; padding: 0; }
 .post-content ul, .post-content ol { margin: .5rem 0; padding-left: 1.5rem; }
 .tag-menu-item-danger { color: var(--danger); }
+
+/* ---------- Post action row ---------- */
+.post-menu-btn { margin-left: auto; }
+/* When the buttons get tight, the menu collapses to just the dots. */
+@media (max-width: 640px) {
+  .post-menu-label { display: none; }
+}

@@ -759,11 +759,52 @@ function renderStatusNode(status, { inThread = false } = {}) {
 
   if (viewer !== null) {
     const actions = el('div', 'post-actions');
+    const favBtn = el('button', 'btn btn-ghost post-action');
+    favBtn.type = 'button';
+    favBtn.textContent = `${shown.favourited ? '★' : '☆'} Oblíbit${shown.favourites_count ? ` (${shown.favourites_count})` : ''}`;
+    favBtn.classList.toggle('post-action-active', !!shown.favourited);
+    favBtn.addEventListener('click', async (event) => {
+      event.stopPropagation();
+      try {
+        const updated = await api(`/web/statuses/${status.id}/${shown.favourited ? 'unfavourite' : 'favourite'}`, { method: 'POST' });
+        applyStatusUpdate(article, status, updated, 'favourite');
+      } catch (err) {
+        announce(err.message, 'error');
+      }
+    });
+    actions.append(favBtn);
+
+    const boostBtn = el('button', 'btn btn-ghost post-action');
+    boostBtn.type = 'button';
+    boostBtn.textContent = `${shown.reblogged ? '⇈' : '↻'} Boostovat${shown.reblogs_count ? ` (${shown.reblogs_count})` : ''}`;
+    boostBtn.classList.toggle('post-action-active', !!shown.reblogged);
+    boostBtn.addEventListener('click', async (event) => {
+      event.stopPropagation();
+      try {
+        const updated = await api(`/web/statuses/${status.id}/${shown.reblogged ? 'unreblog' : 'reblog'}`, { method: 'POST' });
+        applyStatusUpdate(article, status, updated, 'reblog');
+      } catch (err) {
+        announce(err.message, 'error');
+      }
+    });
+    actions.append(boostBtn);
+
+    if (!inThread && (shown.replies_count || 0) > 0) {
+      const convBtn = el('button', 'btn btn-ghost post-action');
+      convBtn.type = 'button';
+      convBtn.textContent = `💬 Konverzace (${shown.replies_count})`;
+      convBtn.addEventListener('click', (event) => {
+        event.stopPropagation();
+        openThread(shown.id);
+      });
+      actions.append(convBtn);
+    }
+
     const menuBtn = el('button', 'btn btn-ghost post-action post-menu-btn');
     menuBtn.type = 'button';
-    menuBtn.textContent = '⋯ Akce';
     menuBtn.setAttribute('aria-label', 'Akce s příspěvkem');
     menuBtn.setAttribute('aria-haspopup', 'menu');
+    menuBtn.append(document.createTextNode('⋯'), el('span', 'post-menu-label', ' Akce'));
     menuBtn.addEventListener('click', (event) => {
       event.stopPropagation();
       openPostMenu(menuBtn, article, status, { inThread });
