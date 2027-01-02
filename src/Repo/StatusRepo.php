@@ -82,6 +82,15 @@ final class StatusRepo
         );
     }
 
+    /** Has the viewer boosted (still-live wrapper of) this status? */
+    public function rebloggedBy(int $accountId, int $statusId): bool
+    {
+        return $this->db->queryOne(
+            'SELECT id FROM statuses WHERE account_id = :a AND reblog_of_id = :s AND deleted_at IS NULL',
+            ['a' => $accountId, 's' => $statusId]
+        ) !== null;
+    }
+
     public function favourited(int $accountId, int $statusId): bool
     {
         return $this->db->queryOne(

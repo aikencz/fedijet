@@ -191,7 +191,7 @@ final class Serializers
             'reblogs_count' => count($reblogs),
             'favourites_count' => $favCount,
             'favourited' => $favourited,
-            'reblogged' => false,
+            'reblogged' => $this->statuses->rebloggedBy($viewerAccountId, $id),
             'muted' => false,
             'bookmarked' => $this->statuses->bookmarked($viewerAccountId, $id),
             'pinned' => $this->statuses->pinned($viewerAccountId, $id),
@@ -236,6 +236,8 @@ final class Serializers
             if ($status['reblog'] !== null) {
                 $status['favourited'] = $status['reblog']['favourited'];
                 $status['favourites_count'] = $status['reblog']['favourites_count'];
+                $status['reblogged'] = $status['reblog']['reblogged'];
+                $status['reblogs_count'] = $status['reblog']['reblogs_count'];
             }
         }
 

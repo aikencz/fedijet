@@ -485,6 +485,33 @@ function nameOf(account) {
   return account.display_name || account.username;
 }
 
+/* Boost/unboost; unboosting removes the viewer's own boost wrapper from
+   the list so the timeline reflects the change immediately. */
+async function toggleBoost(article, status) {
+  const shown = status.reblog || status;
+  const wasBoosted = !!shown.reblogged;
+  try {
+    const updated = await api(`/web/statuses/${status.id}/${wasBoosted ? 'unreblog' : 'reblog'}`, { method: 'POST' });
+    if (!wasBoosted) {
+      applyStatusUpdate(article, status, updated, 'reblog');
+
+      return;
+    }
+    const isOwnWrapper = status.reblog !== null
+      && viewer !== null
+      && String(status.account.id) === String(viewer.accountId);
+    if (isOwnWrapper) {
+      article.remove();
+      announce('Boost zrušen.');
+
+      return;
+    }
+    applyStatusUpdate(article, status, updated, 'reblog');
+  } catch (err) {
+    announce(err.message, 'error');
+  }
+}
+
 /* The signed-in viewer: account id and role drive the post menu items. */
 let viewer = null;
 
@@ -517,10 +544,7 @@ function openPostMenu(anchorBtn, article, status, { inThread }) {
   });
   items.push({
     label: `${shown.reblogged ? '⇈ Zrušit boost' : '↻ Boostovat'}${shown.reblogs_count ? ` (${shown.reblogs_count})` : ''}`,
-    run: async () => {
-      const updated = await api(`/web/statuses/${status.id}/${shown.reblogged ? 'unreblog' : 'reblog'}`, { method: 'POST' });
-      applyStatusUpdate(article, status, updated, 'reblog');
-    },
+    run: () => toggleBoost(article, status),
   });
   items.push({
     label: `💬 Otevřít konverzaci${shown.replies_count ? ` (${shown.replies_count})` : ''}`,
@@ -778,14 +802,9 @@ function renderStatusNode(status, { inThread = false } = {}) {
     boostBtn.type = 'button';
     boostBtn.textContent = `${shown.reblogged ? '⇈' : '↻'} Boostovat${shown.reblogs_count ? ` (${shown.reblogs_count})` : ''}`;
     boostBtn.classList.toggle('post-action-active', !!shown.reblogged);
-    boostBtn.addEventListener('click', async (event) => {
+    boostBtn.addEventListener('click', (event) => {
       event.stopPropagation();
-      try {
-        const updated = await api(`/web/statuses/${status.id}/${shown.reblogged ? 'unreblog' : 'reblog'}`, { method: 'POST' });
-        applyStatusUpdate(article, status, updated, 'reblog');
-      } catch (err) {
-        announce(err.message, 'error');
-      }
+      toggleBoost(article, status);
     });
     actions.append(boostBtn);
 
