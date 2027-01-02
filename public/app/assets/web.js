@@ -497,16 +497,25 @@ async function toggleBoost(article, status) {
 
       return;
     }
-    const isOwnWrapper = status.reblog !== null
-      && viewer !== null
-      && String(status.account.id) === String(viewer.accountId);
-    if (isOwnWrapper) {
-      article.remove();
+    // The unboost invalidates the viewer's boost wrappers of this
+    // original anywhere in the current list (the timeline shows the boost
+    // as its own card), not only the node the button lives on.
+    const list = article.closest('.timeline');
+    if (list) {
+      for (const node of [...list.querySelectorAll('.post')]) {
+        if (node.dataset.boostOf === String(shown.id)
+          && node.dataset.boostAuthor === String(viewer ? viewer.accountId : '')) {
+          node.remove();
+        }
+      }
+    }
+    if (status.reblog !== null && article.isConnected === false) {
       announce('Boost zrušen.');
 
       return;
     }
     applyStatusUpdate(article, status, updated, 'reblog');
+    announce('Boost zrušen.');
   } catch (err) {
     announce(err.message, 'error');
   }
@@ -662,6 +671,8 @@ function renderStatusNode(status, { inThread = false } = {}) {
   const article = el('article', 'post');
   article.dataset.statusId = status.id;
   if (status.reblog) {
+    article.dataset.boostOf = String((status.reblog).id);
+    article.dataset.boostAuthor = String(status.account ? status.account.id : '');
     article.append(el('p', 'post-boost', `${nameOf(status.account)} boostoval(a)`));
   }
   const head = el('div', 'post-head');
