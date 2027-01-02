@@ -485,6 +485,38 @@ function nameOf(account) {
   return account.display_name || account.username;
 }
 
+/* Other cards in the same list may show the same status (the original
+   plus boost wrappers); keep their action buttons in sync. */
+function syncStatusButtons(list, originalId, updated, exceptNode) {
+  if (!list) return;
+  for (const node of [...list.querySelectorAll('.post')]) {
+    if (node === exceptNode) continue;
+    const refers = node.dataset.statusId === String(originalId) || node.dataset.boostOf === String(originalId);
+    if (!refers) continue;
+    const fav = [...node.querySelectorAll('.post-action')].find((b) => b.textContent.includes('Oblíbit'));
+    if (fav) {
+      fav.textContent = `${updated.favourited ? '★' : '☆'} Oblíbit${updated.favourites_count ? ` (${updated.favourites_count})` : ''}`;
+      fav.classList.toggle('post-action-active', !!updated.favourited);
+    }
+    const boost = [...node.querySelectorAll('.post-action')].find((b) => b.textContent.includes('Boostovat'));
+    if (boost) {
+      boost.textContent = `${updated.reblogged ? '⇈' : '↻'} Boostovat${updated.reblogs_count ? ` (${updated.reblogs_count})` : ''}`;
+      boost.classList.toggle('post-action-active', !!updated.reblogged);
+    }
+  }
+}
+
+async function toggleFavourite(article, status) {
+  const shown = status.reblog || status;
+  try {
+    const updated = await api(`/web/statuses/${status.id}/${shown.favourited ? 'unfavourite' : 'favourite'}`, { method: 'POST' });
+    applyStatusUpdate(article, status, updated, 'favourite');
+    syncStatusButtons(article.closest('.timeline'), shown.id, updated.reblog || updated, article);
+  } catch (err) {
+    announce(err.message, 'error');
+  }
+}
+
 /* Boost/unboost; unboosting removes the viewer's own boost wrapper from
    the list so the timeline reflects the change immediately. */
 async function toggleBoost(article, status) {
@@ -509,6 +541,7 @@ async function toggleBoost(article, status) {
         }
       }
     }
+    syncStatusButtons(list, shown.id, updated.reblog || updated, article);
     if (status.reblog !== null && article.isConnected === false) {
       announce('Boost zrušen.');
 
@@ -546,10 +579,7 @@ function openPostMenu(anchorBtn, article, status, { inThread }) {
   const items = [];
   items.push({
     label: `${shown.favourited ? '★ Zrušit oblíbení' : '☆ Oblíbit'}${shown.favourites_count ? ` (${shown.favourites_count})` : ''}`,
-    run: async () => {
-      const updated = await api(`/web/statuses/${status.id}/${shown.favourited ? 'unfavourite' : 'favourite'}`, { method: 'POST' });
-      applyStatusUpdate(article, status, updated, 'favourite');
-    },
+    run: () => toggleFavourite(article, status),
   });
   items.push({
     label: `${shown.reblogged ? '⇈ Zrušit boost' : '↻ Boostovat'}${shown.reblogs_count ? ` (${shown.reblogs_count})` : ''}`,
@@ -798,14 +828,9 @@ function renderStatusNode(status, { inThread = false } = {}) {
     favBtn.type = 'button';
     favBtn.textContent = `${shown.favourited ? '★' : '☆'} Oblíbit${shown.favourites_count ? ` (${shown.favourites_count})` : ''}`;
     favBtn.classList.toggle('post-action-active', !!shown.favourited);
-    favBtn.addEventListener('click', async (event) => {
+    favBtn.addEventListener('click', (event) => {
       event.stopPropagation();
-      try {
-        const updated = await api(`/web/statuses/${status.id}/${shown.favourited ? 'unfavourite' : 'favourite'}`, { method: 'POST' });
-        applyStatusUpdate(article, status, updated, 'favourite');
-      } catch (err) {
-        announce(err.message, 'error');
-      }
+      toggleFavourite(article, status);
     });
     actions.append(favBtn);
 
